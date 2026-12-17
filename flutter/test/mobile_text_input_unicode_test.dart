@@ -1,0 +1,166 @@
+import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flutter_hbb/consts.dart';
+import 'package:flutter_hbb/mobile/pages/remote_page.dart'
+    show mobileTextValidator, submitMobileText;
+import 'package:flutter_hbb/mobile/utils/mobile_ime_input.dart';
+import 'package:flutter_hbb/mobile/utils/mobile_input_session.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+import 'mobile_ime_input_test.dart' show replacement;
+import 'mobile_shortcut_dispatch_test.dart' show mobileLinuxPeer;
+import 'mobile_text_input_context_test.dart' show currentClient, lateEdit;
+import 'mobile_text_input_test.dart' show InputFixture;
+
+void main() {
+  for (final (platform, version, text, sample) in [
+    (kPeerPlatformWindows, '1.4.5', 'ab\ncd', 'a line break'),
+    (kPeerPlatformLinux, '1.4.5', "it's", 'an apostrophe'),
+    (kPeerPlatformLinux, '1.4.5', 'a@example.com', 'an email address'),
+    (kPeerPlatformLinux, '1.4.9', "it's", 'an apostrophe'),
+    (kPeerPlatformLinux, '1.5.4', 'x^2', 'a caret'),
+  ]) {
+    test(
+        'Gboard replacement after $sample preserves text on $platform $version',
+        () async {
+      final peer = mobileLinuxPeer(version)..platform = platform;
+      peer.platformAdditions[kPlatformAdditionsIsWayland] =
+          platform == kPeerPlatformLinux;
+      final sent = <String>[];
+      Future<void> send(String value, [bool shift = false]) async =>
+          sent.add(shift ? 'Shift+$value' : value);
+      final session = MobileInputSession(canSend: () => true, sendText: send);
+      final ime = MobileImeInput(forwardComposing: true);
+      final edit = ime.update([
+        replacement(oldText: ' ', start: 1, end: 1, text: text),
+      ]);
+      await submitMobileText(session, peer, edit.text,
+          resetContext: ime.reset, sendKey: send);
+      expect(sent.join(), text.replaceAll('@', 'Shift+2'));
+
+      final old = ime.value.text;
+      ime.update([
+        TextEditingDeltaNonTextUpdate(
+            oldText: old,
+            selection: TextSelection(baseOffset: 0, extentOffset: old.length),
+            composing: TextRange.empty),
+      ]);
+      final paste = ime.update([
+        ime.backspace(),
+        replacement(oldText: '', start: 0, end: 0, text: 'x'),
+      ]);
+      expect((paste.backspaces, paste.text), (0, 'x'));
+    });
+  }
+
+  test('Wayland key fallback follows the receiver character map', () async {
+    final sent = <String>[];
+    final peer = mobileLinuxPeer('1.2.3');
+    final input = MobileInputSession(
+        canSend: () => true, sendText: (text) async => sent.add('seq:$text'));
+    Future<void> submit(String text) => submitMobileText(input, peer, text,
+        resetContext: () => sent.add('reset'),
+        sendKey: (key, shift) async => sent.add(shift ? 'Shift+$key' : key));
+    await submit('x');
+    peer.platformAdditions[kPlatformAdditionsIsWayland] = true;
+    await submit('a');
+    await submit('ow ');
+    await expectLater(() => submit('Hello'), throwsStateError);
+    await expectLater(() => submit('hello!'), throwsStateError);
+    peer.version = '1.2.4';
+    await submit('H!');
+    expect(sent, ['seq:x', 'a', 'o', 'w', 'VK_SPACE', 'Shift+h', 'Shift+1']);
+    sent.clear();
+    peer.version = '1.4.5';
+    await submit('abcA');
+    await expectLater(() => submit('é'), throwsStateError);
+    expect(sent, ['a', 'b', 'c', 'Shift+a']);
+
+    sent.clear();
+    peer.version = '1.4.6';
+    await submit("it's");
+    await submit('é');
+    peer.version = '1.5.4';
+    await submit('é^');
+    await submit('abc123');
+    expect(sent, ["seq:it's", 'seq:é', 'seq:é^', 'seq:abc123']);
+  });
+
+  testWidgets('Wayland 1.2.3 word deletion preserves the preceding text',
+      (tester) async {
+    final peer = mobileLinuxPeer('1.2.3');
+    peer.platformAdditions[kPlatformAdditionsIsWayland] = true;
+    final input = InputFixture()..remoteText = 'test';
+    await input.mount(tester, validateText: mobileTextValidator(peer));
+    for (final letter in 'Hello'.split('')) {
+      final text = tester.testTextInput.editingState!['text'] as String;
+      await input.type(tester, text.substring(1) + letter, composing: true);
+    }
+    await input.type(tester, '');
+    expect(input.backspaces, 4);
+    expect(input.remoteText, 'test');
+    await input.type(tester, 'hello', composing: true);
+    await input.type(tester, 'hello!');
+    expect(input.remoteText, 'testhello');
+    expect(input.errors, hasLength(2));
+    expect(input.errors.last.toString(), contains('1.2.4'));
+    await tester.pumpWidget(const SizedBox.shrink());
+  }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+
+  testWidgets('old Wayland rejects an IME edit before its Backspaces',
+      (tester) async {
+    final peer = mobileLinuxPeer('1.4.5');
+    peer.platformAdditions[kPlatformAdditionsIsWayland] = true;
+    final input = InputFixture()..remoteText = 'test';
+    await input.mount(tester, validateText: mobileTextValidator(peer));
+    for (final word in ['ㄱ', '가', '각', 'a', 'â', 'ấ']) {
+      await input.type(tester, word, composing: true);
+    }
+    expect(input.remoteText, 'testa');
+    expect(input.backspaces, 0);
+    expect(input.errors.last.toString(), contains('1.4.6'));
+    await input.type(tester, 'b');
+    await input.type(tester, '');
+    expect(input.backspaces, 1);
+    expect(input.remoteText, 'testa');
+    await tester.pumpWidget(const SizedBox.shrink());
+  }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+
+  testWidgets('appending Thai marks sends only new text without Backspace',
+      (tester) async {
+    final input = InputFixture();
+    await input.mount(tester);
+    for (final word in ['ก', 'กิ', 'กิ่', 'กิ่ง']) {
+      await input.type(tester, word, composing: true);
+    }
+    expect(input.backspaces, 0);
+    expect(input.remoteText, 'กิ่ง');
+    await tester.pumpWidget(const SizedBox.shrink());
+  }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+
+  final platforms =
+      TargetPlatformVariant({TargetPlatform.android, TargetPlatform.iOS});
+  for (final (name, initial, remaining) in [
+    ('family emoji', 'he👨‍👩‍👧‍👦', 'he'),
+    ('combining accent', 'hee\u0301', 'he'),
+    ('partial emoji', 'he👨‍👩‍👧‍👦', 'he👨‍👩‍👧'),
+  ]) {
+    testWidgets(
+        'deleting $name retires old text without retyping its remainder',
+        (tester) async {
+      final input = InputFixture();
+      await input.mount(tester);
+      await input.type(tester, initial);
+      final client = currentClient(tester);
+      await input.type(tester, remaining);
+      expect(input.sent, [(initial, false)]);
+      await lateEdit(tester, client, insertion: true);
+      expect(input.errors, isEmpty);
+      await input.type(tester, 'x');
+      expect(input.sent, [(initial, false), ('x', false)]);
+      expect(input.backspaces, 1);
+      expect(tester.testTextInput.hasAnyClients, isTrue);
+      await tester.pumpWidget(const SizedBox.shrink());
+    }, variant: platforms);
+  }
+}
