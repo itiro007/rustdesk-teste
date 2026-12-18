@@ -161,21 +161,17 @@ jobs:
           grep -rni "keyboard" flutter/lib --include=*.dart | head -30
           echo "=== FIM ==="
 
-      - name: Diag final
+      - name: Diag final 3
         shell: bash
         run: |
           set +e
-          set +o pipefail
-          echo "=== A) is_option_fixed (trava nativa da UI) ==="
-          grep -n "fn is_option_fixed" -A 20 libs/hbb_common/src/config.rs
-          grep -rn "is_option_fixed" src/flutter_ffi.rs
-          echo "=== B) is_custom_client ==="
-          grep -rn "is_custom_client\|isCustomClient" src libs --include=*.rs | head -20
-          echo "=== C) banner de update na UI ==="
-          grep -rn "updateUrl" flutter/lib --include=*.dart | head -20
-          echo "=== D) sessionToggleOption: destino no servidor ==="
-          grep -rn "fn session_toggle_option\|sessionToggleOption\|SessionToggleOption" src | head -20
-          grep -n "set_option\|set_options_preserving_keys" src/server/connection.rs | head -20
+          echo "=== A) todas as chamadas setResizable ==="
+          grep -rn "setResizable" flutter/lib
+          echo "=== B) quem consome enable-perm-change-in-accept-window ==="
+          grep -rn "kOptionEnablePermChangeInAcceptWindow" flutter/lib
+          echo "=== C) janela de aceite / permissoes ==="
+          grep -rln "perms\[" flutter/lib | head -10
+          grep -rn "sessionToggleOption" flutter/lib | head -20
           echo "=== FIM ==="
 
       - name: Aplicar customizacao
