@@ -62,16 +62,15 @@ NAMES = {
     "hard":      "HARD_SETTINGS",
 }
 
-
-def rust_map(key):
+def rust_map(data):
     body = "".join(
         '    m.insert("%s".to_string(), "%s".to_string());\n' % (k, v)
-        for k, v in (locals()[key] or {}).items()
+        for k, v in (data or {}).items()
     )
     return ('pub static ref %s: RwLock<HashMap<String, String>> = RwLock::new({\n'
             '    let mut m = HashMap::new();\n'
             '    %s'
-            '    m\n});') % (NAMES[key], body)
+            '    m\n});') % (data["__name__"], body)
 
 
 def patch_statics(path):
@@ -79,14 +78,15 @@ def patch_statics(path):
         src = f.read()
     for key in ("overwrite", "local", "builtin", "hard"):
         name = NAMES[key]
+        data = dict(globals().get(key) or {})
+        data["__name__"] = name
         pat = re.compile(
             r"pub static ref %s: RwLock<HashMap<String, String>> = Default::default\(\);"
             % re.escape(name))
         if not pat.search(src):
-            # ajuda a diagnosticar formacao diferente
             ctx = "\n".join(l for l in src.splitlines() if name in l)[:1500]
             sys.exit("static %s nao encontrado.\nOcorrencias:\n%s" % (name, ctx))
-        src = pat.sub(rust_map(key), src, count=1)
+        src = pat.sub(rust_map(data), src, count=1)
     with open(path, "w", encoding="utf-8") as f:
         f.write(src)
     print("statics patcheados em", path)
