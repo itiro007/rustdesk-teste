@@ -161,98 +161,27 @@ jobs:
           grep -rni "keyboard" flutter/lib --include=*.dart | head -30
           echo "=== FIM ==="
 
-      - name: Customize settings (profile, icon, name)
+      - name: Diag update
         shell: bash
-        env:
-          PERFIL: ${{ inputs.perfil }}
-          SERVIDOR: ${{ inputs.servidor }}
-          CHAVE: ${{ inputs.chave_publica }}
+        run: |
+          set +e
+          set +o pipefail
+          echo "=== checkUpdate ==="
+          sed -n '4115,4150p' flutter/lib/common.dart
+          echo "=== home 340-370 ==="
+          sed -n '340,370p' flutter/lib/desktop/pages/desktop_home_page.dart
+          echo "=== home 525-560 ==="
+          sed -n '525,560p' flutter/lib/desktop/pages/desktop_home_page.dart
+          echo "=== consts 128-136 ==="
+          sed -n '128,136p' flutter/lib/consts.dart
+          echo "=== toolbar 1105,1140 ==="
+          sed -n '1105,1140p' flutter/lib/common/widgets/toolbar.dart
+
+      - name: Aplicar customizacao
+        shell: bash
         run: |
           pip install pillow
-          python - <<'PY'
-          import os, shutil
-
-          perfil = os.environ["PERFIL"]
-          servidor = os.environ["SERVIDOR"].replace('\\', '\\\\').replace('"', '\\"')
-          chave = os.environ["CHAVE"].replace('\\', '\\\\').replace('"', '\\"')
-          cfg_path = "libs/hbb_common/src/config.rs"
-          with open(cfg_path, encoding="utf-8") as f:
-              lines = f.read().splitlines(keepends=True)
-
-          anchor = "pub fn get_option(k: &str) -> String {"
-          idx = next((i for i, l in enumerate(lines) if anchor in l), None)
-          if idx is None:
-              raise SystemExit("::error::anchor 'pub fn get_option' not found in config.rs")
-
-          if perfil == "client-incoming":
-              block = f'''    static INIT_CUSTOM: std::sync::Once = std::sync::Once::new();
-          INIT_CUSTOM.call_once(|| {{
-              let mut w = OVERWRITE_SETTINGS.write().unwrap();
-              w.insert("custom-rendezvous-server".to_string(), "{servidor}".to_string());
-              w.insert("key".to_string(), "{chave}".to_string());
-              w.insert("access-mode".to_string(), "incoming".to_string());
-              w.insert("approve-mode".to_string(), "password".to_string());
-              w.insert("enable-keyboard".to_string(), "Y".to_string());
-              w.insert("enable-clipboard".to_string(), "Y".to_string());
-              w.insert("enable-file-transfer".to_string(), "Y".to_string());
-              w.insert("enable-remote-restart".to_string(), "Y".to_string());
-              w.insert("enable-check-update".to_string(), "N".to_string());
-              let mut b = BUILTIN_SETTINGS.write().unwrap();
-              b.insert("hide-server-settings".to_string(), "Y".to_string());
-              let mut l = OVERWRITE_LOCAL_SETTINGS.write().unwrap();
-              l.insert("lang".to_string(), "pt-br".to_string());
-          }});
-          '''
-          elif perfil == "admin-outgoing":
-              block = f'''    static INIT_CUSTOM: std::sync::Once = std::sync::Once::new();
-          INIT_CUSTOM.call_once(|| {{
-              let mut w = OVERWRITE_SETTINGS.write().unwrap();
-              w.insert("custom-rendezvous-server".to_string(), "{servidor}".to_string());
-              w.insert("key".to_string(), "{chave}".to_string());
-              w.insert("access-mode".to_string(), "outgoing".to_string());
-              w.insert("enable-check-update".to_string(), "N".to_string());
-              let mut b = BUILTIN_SETTINGS.write().unwrap();
-              b.insert("hide-server-settings".to_string(), "Y".to_string());
-              w.insert("allow-remote-config-modification".to_string(), "N".to_string());
-              let mut l = OVERWRITE_LOCAL_SETTINGS.write().unwrap();
-              l.insert("lang".to_string(), "pt-br".to_string());
-          }});
-          '''
-          else:
-              raise SystemExit("::error::perfil inválido: " + perfil)
-
-          lines.insert(idx + 1, block)
-          with open(cfg_path, "w", encoding="utf-8") as f:
-              f.write("".join(lines))
-          print("config.rs patched with profile:", perfil)
-
-          if perfil == "client-incoming":
-              # Copia o ícone sobre os PNGs existentes em res/ e flutter/assets/
-              for d in ("res", "flutter/assets"):
-                  for n in ("icon.png", "tray-icon.png", "logo.png"):
-                      p = os.path.join(d, n)
-                      if os.path.isfile(p):
-                          shutil.copyfile("custom/icone.png", p)
-                          print("icon png ->", p)
-
-              # Converte para .ico sobrescrevendo os .ico existentes
-              from PIL import Image
-              for p in ("res/icon.ico", "flutter/windows/runner/resources/app_icon.ico"):
-                  if os.path.isfile(p):
-                      Image.open("custom/icone.png").save(
-                          p, sizes=[(16, 16), (32, 32), (48, 48), (64, 64), (128, 128), (256, 256)])
-                      print("icon ico ->", p)
-
-              # Nome de exibição (sem renomear executáveis internos)
-              for p in ("flutter/windows/runner/Runner.rc", "res/deb/DEBIAN/control"):
-                  if os.path.isfile(p):
-                      with open(p, encoding="utf-8") as f:
-                          t = f.read()
-                      t = t.replace('"RustDesk"', '"Suporte MControl"').replace('>RustDesk<', '>Suporte MControl<')
-                      with open(p, "w", encoding="utf-8") as f:
-                          f.write(t)
-                      print("display name replaced in", p)
-          PY
+          python3 custom_patch.py "${{ inputs.perfil }}" "${{ inputs.servidor }}" "${{ inputs.chave_publica }}"
 
       - name: Restore bridge files
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
@@ -614,96 +543,11 @@ jobs:
           persist-credentials: false
           submodules: recursive 
 
-      - name: Customize settings (profile, icon, name)
+      - name: Aplicar customizacao
         shell: bash
-        env:
-          PERFIL: ${{ inputs.perfil }}
-          SERVIDOR: ${{ inputs.servidor }}
-          CHAVE: ${{ inputs.chave_publica }}
         run: |
           pip install pillow
-          python - <<'PY'
-          import os, shutil
-
-          perfil = os.environ["PERFIL"]
-          servidor = os.environ["SERVIDOR"].replace('\\', '\\\\').replace('"', '\\"')
-          chave = os.environ["CHAVE"].replace('\\', '\\\\').replace('"', '\\"')
-          cfg_path = "libs/hbb_common/src/config.rs"
-          with open(cfg_path, encoding="utf-8") as f:
-              lines = f.read().splitlines(keepends=True)
-
-          anchor = "pub fn get_option(k: &str) -> String {"
-          idx = next((i for i, l in enumerate(lines) if anchor in l), None)
-          if idx is None:
-              raise SystemExit("::error::anchor 'pub fn get_option' not found in config.rs")
-
-          if perfil == "client-incoming":
-              block = f'''    static INIT_CUSTOM: std::sync::Once = std::sync::Once::new();
-          INIT_CUSTOM.call_once(|| {{
-              let mut w = OVERWRITE_SETTINGS.write().unwrap();
-              w.insert("custom-rendezvous-server".to_string(), "{servidor}".to_string());
-              w.insert("key".to_string(), "{chave}".to_string());
-              w.insert("access-mode".to_string(), "incoming".to_string());
-              w.insert("approve-mode".to_string(), "password".to_string());
-              w.insert("enable-keyboard".to_string(), "Y".to_string());
-              w.insert("enable-clipboard".to_string(), "Y".to_string());
-              w.insert("enable-file-transfer".to_string(), "Y".to_string());
-              w.insert("enable-remote-restart".to_string(), "Y".to_string());
-              w.insert("enable-check-update".to_string(), "N".to_string());
-              let mut b = BUILTIN_SETTINGS.write().unwrap();
-              b.insert("hide-server-settings".to_string(), "Y".to_string());
-              let mut l = OVERWRITE_LOCAL_SETTINGS.write().unwrap();
-              l.insert("lang".to_string(), "pt-br".to_string());
-          }});
-          '''
-          elif perfil == "admin-outgoing":
-              block = f'''    static INIT_CUSTOM: std::sync::Once = std::sync::Once::new();
-          INIT_CUSTOM.call_once(|| {{
-              let mut w = OVERWRITE_SETTINGS.write().unwrap();
-              w.insert("custom-rendezvous-server".to_string(), "{servidor}".to_string());
-              w.insert("key".to_string(), "{chave}".to_string());
-              w.insert("access-mode".to_string(), "outgoing".to_string());
-              w.insert("enable-check-update".to_string(), "N".to_string());
-              let mut b = BUILTIN_SETTINGS.write().unwrap();
-              b.insert("hide-server-settings".to_string(), "Y".to_string());
-              w.insert("allow-remote-config-modification".to_string(), "N".to_string());
-              let mut l = OVERWRITE_LOCAL_SETTINGS.write().unwrap();
-              l.insert("lang".to_string(), "pt-br".to_string());
-          }});
-          '''
-
-          else:
-              raise SystemExit("::error::perfil inválido: " + perfil)
-
-          lines.insert(idx + 1, block)
-          with open(cfg_path, "w", encoding="utf-8") as f:
-              f.write("".join(lines))
-          print("config.rs patched with profile:", perfil)
-
-          if perfil == "client-incoming":
-              for d in ("res", "flutter/assets"):
-                  for n in ("icon.png", "tray-icon.png", "logo.png"):
-                      p = os.path.join(d, n)
-                      if os.path.isfile(p):
-                          shutil.copyfile("custom/icone.png", p)
-                          print("icon png ->", p)
-
-              from PIL import Image
-              for p in ("res/icon.ico", "flutter/windows/runner/resources/app_icon.ico"):
-                  if os.path.isfile(p):
-                      Image.open("custom/icone.png").save(
-                          p, sizes=[(16, 16), (32, 32), (48, 48), (64, 64), (128, 128), (256, 256)])
-                      print("icon ico ->", p)
-
-              for p in ("flutter/windows/runner/Runner.rc", "res/deb/DEBIAN/control"):
-                  if os.path.isfile(p):
-                      with open(p, encoding="utf-8") as f:
-                          t = f.read()
-                      t = t.replace('"RustDesk"', '"Suporte MControl"').replace('>RustDesk<', '>Suporte MControl<')
-                      with open(p, "w", encoding="utf-8") as f:
-                          f.write(t)
-                      print("display name replaced in", p)
-          PY
+          python3 custom_patch.py "${{ inputs.perfil }}" "${{ inputs.servidor }}" "${{ inputs.chave_publica }}"
 
       - name: Install LLVM and Clang
         uses: rustdesk-org/install-llvm-action-32bit@6aa7d9ad3df84dff01cd4596dd0fc880a7f47fce
@@ -927,110 +771,11 @@ jobs:
           persist-credentials: false
           submodules: recursive 
 
-      - name: Customize settings (profile, icon, name)
+      - name: Aplicar customizacao
         shell: bash
-        env:
-          PERFIL: ${{ inputs.perfil }}
-          SERVIDOR: ${{ inputs.servidor }}
-          CHAVE: ${{ inputs.chave_publica }}
         run: |
-          pip3 install pillow
-          python3 - <<'PY'
-          import os, shutil
-
-          perfil = os.environ["PERFIL"]
-          servidor = os.environ["SERVIDOR"].replace('\\', '\\\\').replace('"', '\\"')
-          chave = os.environ["CHAVE"].replace('\\', '\\\\').replace('"', '\\"')
-          cfg_path = "libs/hbb_common/src/config.rs"
-          with open(cfg_path, encoding="utf-8") as f:
-              lines = f.read().splitlines(keepends=True)
-
-          anchor = "pub fn get_option(k: &str) -> String {"
-          idx = next((i for i, l in enumerate(lines) if anchor in l), None)
-          if idx is None:
-              raise SystemExit("::error::anchor 'pub fn get_option' not found in config.rs")
-
-          if perfil == "client-incoming":
-              block = f'''    static INIT_CUSTOM: std::sync::Once = std::sync::Once::new();
-          INIT_CUSTOM.call_once(|| {{
-              let mut w = OVERWRITE_SETTINGS.write().unwrap();
-              w.insert("custom-rendezvous-server".to_string(), "{servidor}".to_string());
-              w.insert("key".to_string(), "{chave}".to_string());
-              w.insert("access-mode".to_string(), "incoming".to_string());
-              w.insert("approve-mode".to_string(), "password".to_string());
-              w.insert("enable-keyboard".to_string(), "Y".to_string());
-              w.insert("enable-clipboard".to_string(), "Y".to_string());
-              w.insert("enable-file-transfer".to_string(), "Y".to_string());
-              w.insert("enable-remote-restart".to_string(), "Y".to_string());
-              w.insert("enable-check-update".to_string(), "N".to_string());
-              let mut b = BUILTIN_SETTINGS.write().unwrap();
-              b.insert("hide-server-settings".to_string(), "Y".to_string());
-              let mut l = OVERWRITE_LOCAL_SETTINGS.write().unwrap();
-              l.insert("lang".to_string(), "pt-br".to_string());
-          }});
-          '''
-          elif perfil == "admin-outgoing":
-              block = f'''    static INIT_CUSTOM: std::sync::Once = std::sync::Once::new();
-          INIT_CUSTOM.call_once(|| {{
-              let mut w = OVERWRITE_SETTINGS.write().unwrap();
-              w.insert("custom-rendezvous-server".to_string(), "{servidor}".to_string());
-              w.insert("key".to_string(), "{chave}".to_string());
-              w.insert("access-mode".to_string(), "outgoing".to_string());
-              w.insert("enable-check-update".to_string(), "N".to_string());
-              let mut b = BUILTIN_SETTINGS.write().unwrap();
-              b.insert("hide-server-settings".to_string(), "Y".to_string());
-              w.insert("allow-remote-config-modification".to_string(), "N".to_string());
-              let mut l = OVERWRITE_LOCAL_SETTINGS.write().unwrap();
-              l.insert("lang".to_string(), "pt-br".to_string());
-          }});
-          '''
-
-          elif perfil == "admin-outgoing":
-              block = f'''    static INIT_CUSTOM: std::sync::Once = std::sync::Once::new();
-          INIT_CUSTOM.call_once(|| {{
-              let mut w = OVERWRITE_SETTINGS.write().unwrap();
-              w.insert("custom-rendezvous-server".to_string(), "{servidor}".to_string());
-              w.insert("key".to_string(), "{chave}".to_string());
-              w.insert("access-mode".to_string(), "outgoing".to_string());
-              w.insert("enable-check-update".to_string(), "N".to_string());
-              w.insert("hide-server-settings".to_string(), "Y".to_string());
-              w.insert("allow-remote-config-modification".to_string(), "N".to_string());
-              let mut l = OVERWRITE_LOCAL_SETTINGS.write().unwrap();
-              l.insert("lang".to_string(), "pt-BR".to_string());
-          }});
-          '''
-          else:
-              raise SystemExit("::error::perfil inválido: " + perfil)
-
-          lines.insert(idx + 1, block)
-          with open(cfg_path, "w", encoding="utf-8") as f:
-              f.write("".join(lines))
-          print("config.rs patched with profile:", perfil)
-
-          if perfil == "client-incoming":
-              for d in ("res", "flutter/assets"):
-                  for n in ("icon.png", "tray-icon.png", "logo.png"):
-                      p = os.path.join(d, n)
-                      if os.path.isfile(p):
-                          shutil.copyfile("custom/icone.png", p)
-                          print("icon png ->", p)
-
-              from PIL import Image
-              for p in ("res/icon.ico", "flutter/windows/runner/resources/app_icon.ico"):
-                  if os.path.isfile(p):
-                      Image.open("custom/icone.png").save(
-                          p, sizes=[(16, 16), (32, 32), (48, 48), (64, 64), (128, 128), (256, 256)])
-                      print("icon ico ->", p)
-
-              for p in ("flutter/windows/runner/Runner.rc", "res/deb/DEBIAN/control"):
-                  if os.path.isfile(p):
-                      with open(p, encoding="utf-8") as f:
-                          t = f.read()
-                      t = t.replace('"RustDesk"', '"Suporte MControl"').replace('>RustDesk<', '>Suporte MControl<')
-                      with open(p, "w", encoding="utf-8") as f:
-                          f.write(t)
-                      print("display name replaced in", p)
-          PY
+          pip install pillow
+          python3 custom_patch.py "${{ inputs.perfil }}" "${{ inputs.servidor }}" "${{ inputs.chave_publica }}"
 
       - name: Set Swap Space
         uses: pierotofy/set-swap-space@49819abfb41bd9b44fb781159c033dba90353a7c # v1.0
