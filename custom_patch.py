@@ -110,12 +110,8 @@ def patch_password(path):
 
 
 patch_statics(CFG)
-patch_password(PWD)
-
-patch_statics(CFG)
-patch_password(PWD)
-
-
+patch_password(PWD) 
+ 
 def patch_check_update(path):
     with open(path, encoding="utf-8") as f:
         src = f.read()
