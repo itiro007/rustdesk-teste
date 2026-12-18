@@ -22,24 +22,21 @@ pubkey = (sys.argv[3] if len(sys.argv) > 3 else "").strip()
 
 if profile not in ("client-incoming", "admin-outgoing"):
     sys.exit("::error::perfil invalido: %r" % profile)
-if not server:
-    sys.exit("::error::servidor vazio")
-if not pubkey:
-    sys.exit("::error::chave_publica vazia")
 
 CFG = "libs/hbb_common/src/config.rs"
 PWD = "libs/hbb_common/src/password_security.rs"
 DART = "flutter/lib/common.dart"
+MAIN = "flutter/lib/main.dart"
 
 
 def rstr(value):
-    """Escapa um valor para uso em literal de string Rust."""
+    """Escapa um valor para literal de string Rust."""
     return value.replace("\\", "\\\\").replace('"', '\\"')
 
 
 # ------------------------------------------------------------------ conteudo
 
-# Permissoes forcadas durante a sessao.
+# Permissoes forcadas durante a sessao (somente client-incoming).
 # NUNCA incluir enable-block-input (trava o teclado do cliente)
 # nem enable-privacy-mode (esconde a tela do cliente).
 PERMS = {
@@ -53,19 +50,19 @@ PERMS = {
     "enable-tunnel": "Y",
     "enable-remote-restart": "Y",
     "enable-terminal": "Y",
-    # impede o cliente de mexer nas permissoes na janela de aceite
     "enable-perm-change-in-accept-window": "N",
 }
 
-# Chaves em OVERWRITE_SETTINGS ficam IMUNES a alteracao:
+# Chaves em OVERWRITE_SETTINGS ficam imunes a alteracao:
 # is_option_can_save() retorna false e set_option() recusa gravar.
 overwrite = {
-    "custom-rendezvous-server": server,
-    "key": pubkey,
+    # ---- TESTE: descomente no build final ----
+    # "custom-rendezvous-server": server,
+    # "key": pubkey,
+    # ------------------------------------------
     "allow-remote-config-modification": "N",
     "enable-check-update": "N",
 }
-overwrite.update(PERMS)
 
 local = {
     "lang": "pt-br",
@@ -73,10 +70,13 @@ local = {
 }
 
 builtin = {
-    "hide-server-settings": "Y",
+    # ---- TESTE: descomente no build final ----
+    # "hide-server-settings": "Y",
+    # ------------------------------------------
 }
 
 if profile == "client-incoming":
+    overwrite.update(PERMS)
     overwrite["access-mode"] = "incoming"
     overwrite["approve-mode"] = "password"
     hard = {
@@ -173,6 +173,23 @@ def patch_check_update(path):
     print("checkUpdate desativado em", path)
 
 
+def patch_window(path=MAIN):
+    """Reativa redimensionar: sem isso a title bar quebra X e arrasto."""
+    if not os.path.isfile(path):
+        print("AVISO: %s nao encontrado, pulando" % path)
+        return
+    with open(path, encoding="utf-8") as fh:
+        src = fh.read()
+    pattern = re.compile(r"setResizable\(\s*!bind\.isIncomingOnly\(\)\s*\)")
+    if not pattern.search(src):
+        print("AVISO: setResizable nao encontrado em %s, pulando" % path)
+        return
+    src = pattern.sub("setResizable(true)", src, count=1)
+    with open(path, "w", encoding="utf-8") as fh:
+        fh.write(src)
+    print("janela redimensionavel em", path)
+
+
 def patch_identity():
     """Icone e nome de exibicao (somente client-incoming)."""
     if profile != "client-incoming":
@@ -219,6 +236,7 @@ print("=== custom_patch: perfil %s ===" % profile)
 patch_statics(CFG)
 patch_password(PWD)
 patch_check_update(DART)
+patch_window()
 patch_identity()
 print("=== concluido ===")
 
