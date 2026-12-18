@@ -50,7 +50,6 @@ PERMS = {
     "enable-tunnel": "Y",
     "enable-remote-restart": "Y",
     "enable-terminal": "Y",
-    "enable-perm-change-in-accept-window": "N",
 }
 
 # Chaves em OVERWRITE_SETTINGS ficam imunes a alteracao:
@@ -73,6 +72,7 @@ builtin = {
     # ---- TESTE: descomente no build final ----
     # "hide-server-settings": "Y",
     # ------------------------------------------
+    "enable-perm-change-in-accept-window": "N",  
 }
 
 if profile == "client-incoming":
@@ -173,21 +173,32 @@ def patch_check_update(path):
     print("checkUpdate desativado em", path)
 
 
-def patch_window(path=MAIN):
-    """Reativa redimensionar: sem isso a title bar quebra X e arrasto."""
+def rewrite(path, patterns):
     if not os.path.isfile(path):
         print("AVISO: %s nao encontrado, pulando" % path)
         return
     with open(path, encoding="utf-8") as fh:
         src = fh.read()
-    pattern = re.compile(r"setResizable\(\s*!bind\.isIncomingOnly\(\)\s*\)")
-    if not pattern.search(src):
-        print("AVISO: setResizable nao encontrado em %s, pulando" % path)
+    total = 0
+    for pattern, replacement in patterns:
+        src, n = re.subn(pattern, replacement, src)
+        total += n
+    if not total:
+        print("AVISO: nada substituido em %s" % path)
         return
-    src = pattern.sub("setResizable(true)", src, count=1)
     with open(path, "w", encoding="utf-8") as fh:
         fh.write(src)
-    print("janela redimensionavel em", path)
+    print("  %d substituicoes em %s" % (total, path))
+
+
+def patch_resizable():
+    """Mantem a janela redimensionavel: sem isso a title bar quebra X e arrasto."""
+    rewrite(MAIN, [
+        (r"setResizable\(\s*!bind\.isIncomingOnly\(\)\s*\)", "setResizable(true)"),
+    ])
+    rewrite("flutter/lib/desktop/pages/desktop_tab_page.dart", [
+        (r"setResizable\(\s*false\s*\)", "setResizable(true)"),
+    ])
 
 
 def patch_identity():
@@ -236,7 +247,7 @@ print("=== custom_patch: perfil %s ===" % profile)
 patch_statics(CFG)
 patch_password(PWD)
 patch_check_update(DART)
-patch_window()
+patch_resizable() 
 patch_identity()
 print("=== concluido ===")
 
