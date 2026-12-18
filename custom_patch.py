@@ -56,8 +56,8 @@ PERMS = {
 # is_option_can_save() retorna false e set_option() recusa gravar.
 overwrite = {
     # ---- TESTE: descomente no build final ----
-    # "custom-rendezvous-server": server,
-    # "key": pubkey,
+    "custom-rendezvous-server": server,
+    "key": pubkey,
     # ------------------------------------------
     "allow-remote-config-modification": "N",
     "enable-check-update": "N",
@@ -70,7 +70,7 @@ local = {
 
 builtin = {
     # ---- TESTE: descomente no build final ----
-    # "hide-server-settings": "Y",
+    "hide-server-settings": "Y",
     # ------------------------------------------
     "enable-perm-change-in-accept-window": "N",  
 }
