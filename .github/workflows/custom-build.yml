@@ -176,6 +176,8 @@ jobs:
           sed -n '128,136p' flutter/lib/consts.dart
           echo "=== toolbar 1105,1140 ==="
           sed -n '1105,1140p' flutter/lib/common/widgets/toolbar.dart
+          echo "=== declaracoes ==="
+          grep -n "static ref" libs/hbb_common/src/config.rs | head -20
 
       - name: Aplicar customizacao
         shell: bash
