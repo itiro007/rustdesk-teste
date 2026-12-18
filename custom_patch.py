@@ -55,28 +55,42 @@ else:
     hard = {"conn-type": "outgoing"}
 
 
-def rust_map(name):
+NAMES = {
+    "overwrite": "OVERWRITE_SETTINGS",
+    "local":     "OVERWRITE_LOCAL_SETTINGS",
+    "builtin":   "BUILTIN_SETTINGS",
+    "hard":      "HARD_SETTINGS",
+}
+
+
+def rust_map(key):
     body = "".join(
         '    m.insert("%s".to_string(), "%s".to_string());\n' % (k, v)
-        for k, v in (locals()[name] or {}).items()
+        for k, v in (locals()[key] or {}).items()
     )
     return ('pub static ref %s: RwLock<HashMap<String, String>> = RwLock::new({\n'
-            '    let mut m = HashMap::new();\n%s    m\n});') % (name.upper(), body)
+            '    let mut m = HashMap::new();\n'
+            '    %s'
+            '    m\n});') % (NAMES[key], body)
 
 
 def patch_statics(path):
     with open(path, encoding="utf-8") as f:
         src = f.read()
-    for name in ("overwrite", "local", "builtin", "hard"):
+    for key in ("overwrite", "local", "builtin", "hard"):
+        name = NAMES[key]
         pat = re.compile(
             r"pub static ref %s: RwLock<HashMap<String, String>> = Default::default\(\);"
-            % name.upper())
+            % re.escape(name))
         if not pat.search(src):
-            sys.exit("static %s nao encontrado em %s" % (name.upper(), path))
-        src = pat.sub(rust_map(name), src, count=1)
+            # ajuda a diagnosticar formacao diferente
+            ctx = "\n".join(l for l in src.splitlines() if name in l)[:1500]
+            sys.exit("static %s nao encontrado.\nOcorrencias:\n%s" % (name, ctx))
+        src = pat.sub(rust_map(key), src, count=1)
     with open(path, "w", encoding="utf-8") as f:
         f.write(src)
     print("statics patcheados em", path)
+
 
 
 def patch_password(path):
