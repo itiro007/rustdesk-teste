@@ -1,17 +1,44 @@
 #!/usr/bin/env python3
-"""Aplica a customizacao do cliente RustDesk (perfil incoming/outgoing)."""
-import os, re, sys, shutil
+"""Customizacao do cliente RustDesk para builds de suporte tecnico.
+
+Uso:
+    python3 custom_patch.py <perfil> <servidor> <chave_publica>
+
+perfis:
+    client-incoming   maquina que RECEBE acesso (so entrada)
+    admin-outgoing    maquina que DA acesso (so saida)
+"""
+
+import os
+import re
+import sys
+import shutil
+
+# ---------------------------------------------------------------- argumentos
 
 profile = (sys.argv[1] if len(sys.argv) > 1 else "").strip()
-server  = (sys.argv[2] if len(sys.argv) > 2 else "").strip()
-pubkey  = (sys.argv[3] if len(sys.argv) > 3 else "").strip()
+server = (sys.argv[2] if len(sys.argv) > 2 else "").strip()
+pubkey = (sys.argv[3] if len(sys.argv) > 3 else "").strip()
+
 if profile not in ("client-incoming", "admin-outgoing"):
-    sys.exit("perfil invalido: %r" % profile)
+    sys.exit("::error::perfil invalido: %r" % profile)
 
 CFG = "libs/hbb_common/src/config.rs"
 PWD = "libs/hbb_common/src/password_security.rs"
+DART = "flutter/lib/common.dart"
+MAIN = "flutter/lib/main.dart"
 
-# --- permissoes forcadas (NUNCA block-input / privacy-mode) ---
+
+def rstr(value):
+    """Escapa um valor para literal de string Rust."""
+    return value.replace("\\", "\\\\").replace('"', '\\"')
+
+
+# ------------------------------------------------------------------ conteudo
+
+# Permissoes forcadas durante a sessao (somente client-incoming).
+# NUNCA incluir enable-block-input (trava o teclado do cliente)
+# nem enable-privacy-mode (esconde a tela do cliente).
 PERMS = {
     "enable-keyboard": "Y",
     "enable-clipboard": "Y",
@@ -26,24 +53,32 @@ PERMS = {
     "enable-perm-change-in-accept-window": "N",
 }
 
+# Chaves em OVERWRITE_SETTINGS ficam imunes a alteracao:
+# is_option_can_save() retorna false e set_option() recusa gravar.
 overwrite = {
-    "custom-rendezvous-server": server,
-    "key": pubkey,
+    # ---- TESTE: descomente no build final ----
+    # "custom-rendezvous-server": server,
+    # "key": pubkey,
+    # ------------------------------------------
     "allow-remote-config-modification": "N",
     "enable-check-update": "N",
 }
-overwrite.update(PERMS)
+
+local = {
+    "lang": "pt-br",
+    "enable-check-update": "N",
+}
+
+builtin = {
+    # ---- TESTE: descomente no build final ----
+    # "hide-server-settings": "Y",
+    # ------------------------------------------
+}
+
 if profile == "client-incoming":
+    overwrite.update(PERMS)
     overwrite["access-mode"] = "incoming"
     overwrite["approve-mode"] = "password"
-else:
-    overwrite["access-mode"] = "outgoing"
-
-local = {"lang": "pt-br", "enable-check-update": "N"}
-
-builtin = {"hide-server-settings": "Y"}
-
-if profile == "client-incoming":
     hard = {
         "conn-type": "incoming",
         "disable-settings": "Y",
@@ -52,102 +87,156 @@ if profile == "client-incoming":
         "disable-installation": "Y",
     }
 else:
-    hard = {"conn-type": "outgoing"}
+    overwrite["access-mode"] = "outgoing"
+    hard = {
+        "conn-type": "outgoing",
+    }
 
+# --------------------------------------------------------------- helpers
 
 NAMES = {
     "overwrite": "OVERWRITE_SETTINGS",
-    "local":     "OVERWRITE_LOCAL_SETTINGS",
-    "builtin":   "BUILTIN_SETTINGS",
-    "hard":      "HARD_SETTINGS",
+    "local": "OVERWRITE_LOCAL_SETTINGS",
+    "builtin": "BUILTIN_SETTINGS",
+    "hard": "HARD_SETTINGS",
 }
 
-def rust_map(data):
+DATA = {
+    "overwrite": overwrite,
+    "local": local,
+    "builtin": builtin,
+    "hard": hard,
+}
+
+
+def rust_initializer(name, data):
     body = "".join(
-        '    m.insert("%s".to_string(), "%s".to_string());\n' % (k, v)
-        for k, v in (data or {}).items()
+        '        m.insert("%s".to_string(), "%s".to_string());\n' % (rstr(k), rstr(v))
+        for k, v in sorted(data.items())
     )
-    return ('pub static ref %s: RwLock<HashMap<String, String>> = RwLock::new({\n'
-            '    let mut m = HashMap::new();\n'
-            '    %s'
-            '    m\n});') % (data["__name__"], body)
+    return ("pub static ref %s: RwLock<HashMap<String, String>> = RwLock::new({\n"
+            "        let mut m = HashMap::new();\n"
+            "%s"
+            "        m\n"
+            "    });") % (name, body)
 
 
 def patch_statics(path):
-    with open(path, encoding="utf-8") as f:
-        src = f.read()
-    for key in ("overwrite", "local", "builtin", "hard"):
-        name = NAMES[key]
-        data = dict(globals().get(key) or {})
-        data["__name__"] = name
-        pat = re.compile(
+    with open(path, encoding="utf-8") as fh:
+        src = fh.read()
+    for key, name in NAMES.items():
+        pattern = re.compile(
             r"pub static ref %s: RwLock<HashMap<String, String>> = Default::default\(\);"
             % re.escape(name))
-        if not pat.search(src):
-            ctx = "\n".join(l for l in src.splitlines() if name in l)[:1500]
-            sys.exit("static %s nao encontrado.\nOcorrencias:\n%s" % (name, ctx))
-        src = pat.sub(rust_map(data), src, count=1)
-    with open(path, "w", encoding="utf-8") as f:
-        f.write(src)
-    print("statics patcheados em", path)
-
+        if not pattern.search(src):
+            ctx = [ln for ln in src.splitlines() if name in ln][:6]
+            sys.exit("::error::static %s nao encontrado em %s\nOcorrencias:\n%s"
+                     % (name, path, "\n".join(ctx)))
+        src = pattern.sub(rust_initializer(name, DATA[key]), src, count=1)
+        print("  static %-26s -> %d chaves" % (name, len(DATA[key])))
+    with open(path, "w", encoding="utf-8") as fh:
+        fh.write(src)
+    print("statics aplicados em", path)
 
 
 def patch_password(path):
-    with open(path, encoding="utf-8") as f:
-        src = f.read()
-    pat = re.compile(
-        r"pub fn update_temporary_password\(\) \{[^}]*\}")
-    if not pat.search(src):
-        sys.exit("update_temporary_password nao encontrado")
-    src = pat.sub(
+    """Mantem a senha one-time estavel durante todo o processo."""
+    with open(path, encoding="utf-8") as fh:
+        src = fh.read()
+    pattern = re.compile(r"pub fn update_temporary_password\(\)\s*\{[^}]*\}")
+    if not pattern.search(src):
+        sys.exit("::error::update_temporary_password nao encontrado em %s" % path)
+    src = pattern.sub(
         "pub fn update_temporary_password() {\n"
-        "    // no-op: mantem a senha estavel durante o processo\n"
+        "    // no-op: a senha permanece a mesma enquanto o app esta aberto\n"
         "}", src, count=1)
-    with open(path, "w", encoding="utf-8") as f:
-        f.write(src)
-    print("senha patcheadia (estavel por processo) em", path)
+    with open(path, "w", encoding="utf-8") as fh:
+        fh.write(src)
+    print("senha estabilizada em", path)
 
 
-patch_statics(CFG)
-patch_password(PWD) 
- 
 def patch_check_update(path):
-    with open(path, encoding="utf-8") as f:
-        src = f.read()
-    pat = re.compile(r"void checkUpdate\(\) \{.*?\n\}", re.S)
-    if not pat.search(src):
-        print("AVISO: checkUpdate nao encontrado em", path)
+    """Desativa a busca e o banner de nova versao."""
+    if not os.path.isfile(path):
+        print("AVISO: %s nao encontrado, pulando" % path)
         return
-    src = pat.sub(
+    with open(path, encoding="utf-8") as fh:
+        src = fh.read()
+    pattern = re.compile(r"void checkUpdate\(\)\s*\{.*?\n\}", re.S)
+    if not pattern.search(src):
+        print("AVISO: checkUpdate nao encontrado em %s, pulando" % path)
+        return
+    src = pattern.sub(
         "void checkUpdate() {\n  // no-op: atualizacao desativada\n}", src, count=1)
-    with open(path, "w", encoding="utf-8") as f:
-        f.write(src)
+    with open(path, "w", encoding="utf-8") as fh:
+        fh.write(src)
     print("checkUpdate desativado em", path)
 
 
-patch_check_update("flutter/lib/common.dart")
+def patch_window(path=MAIN):
+    """Reativa redimensionar: sem isso a title bar quebra X e arrasto."""
+    if not os.path.isfile(path):
+        print("AVISO: %s nao encontrado, pulando" % path)
+        return
+    with open(path, encoding="utf-8") as fh:
+        src = fh.read()
+    pattern = re.compile(r"setResizable\(\s*!bind\.isIncomingOnly\(\)\s*\)")
+    if not pattern.search(src):
+        print("AVISO: setResizable nao encontrado em %s, pulando" % path)
+        return
+    src = pattern.sub("setResizable(true)", src, count=1)
+    with open(path, "w", encoding="utf-8") as fh:
+        fh.write(src)
+    print("janela redimensionavel em", path)
 
 
-# --- identidade visual (somente incoming) ---
-if profile == "client-incoming":
-    for d in ("res", "flutter/assets"):
-        for n in ("icon.png", "tray-icon.png", "logo.png"):
-            p = os.path.join(d, n)
-            if os.path.isfile(p):
-                shutil.copyfile("custom/icone.png", p)
-                print("png ->", p)
-    from PIL import Image
-    for p in ("res/icon.ico", "flutter/windows/runner/resources/app_icon.ico"):
-        if os.path.isfile(p):
-            Image.open("custom/icone.png").save(
-                p, sizes=[(16,16),(32,32),(48,48),(64,64),(128,128),(256,256)])
-            print("ico ->", p)
-    for p in ("flutter/windows/runner/Runner.rc", "res/deb/DEBIAN/control"):
-        if os.path.isfile(p):
-            with open(p, encoding="utf-8") as f:
-                t = f.read()
-            t = t.replace('"RustDesk"', '"Suporte MControl"').replace(">RustDesk<", ">Suporte MControl<")
-            with open(p, "w", encoding="utf-8") as f:
-                f.write(t)
-            print("nome ->", p)
+def patch_identity():
+    """Icone e nome de exibicao (somente client-incoming)."""
+    if profile != "client-incoming":
+        return
+    src_icon = "custom/icone.png"
+    if not os.path.isfile(src_icon):
+        print("AVISO: %s nao encontrado, pulando identidade visual" % src_icon)
+        return
+
+    for folder in ("res", "flutter/assets"):
+        for name in ("icon.png", "tray-icon.png", "logo.png"):
+            target = os.path.join(folder, name)
+            if os.path.isfile(target):
+                shutil.copyfile(src_icon, target)
+                print("  png ->", target)
+
+    try:
+        from PIL import Image
+        icon = Image.open(src_icon)
+        for target in ("res/icon.ico",
+                       "flutter/windows/runner/resources/app_icon.ico"):
+            if os.path.isfile(target):
+                icon.save(target, sizes=[(16, 16), (32, 32), (48, 48),
+                                         (64, 64), (128, 128), (256, 256)])
+                print("  ico ->", target)
+    except ImportError:
+        print("AVISO: Pillow indisponivel, .ico nao gerado")
+
+    for target in ("flutter/windows/runner/Runner.rc", "res/deb/DEBIAN/control"):
+        if not os.path.isfile(target):
+            continue
+        with open(target, encoding="utf-8") as fh:
+            text = fh.read()
+        text = text.replace('"RustDesk"', '"Suporte MControl"')
+        text = text.replace(">RustDesk<", ">Suporte MControl<")
+        with open(target, "w", encoding="utf-8") as fh:
+            fh.write(text)
+        print("  nome ->", target)
+
+
+# -------------------------------------------------------------------- main
+
+print("=== custom_patch: perfil %s ===" % profile)
+patch_statics(CFG)
+patch_password(PWD)
+patch_check_update(DART)
+patch_window()
+patch_identity()
+print("=== concluido ===")
+
