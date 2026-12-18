@@ -161,23 +161,22 @@ jobs:
           grep -rni "keyboard" flutter/lib --include=*.dart | head -30
           echo "=== FIM ==="
 
-      - name: Diag update
+      - name: Diag final
         shell: bash
         run: |
           set +e
           set +o pipefail
-          echo "=== checkUpdate ==="
-          sed -n '4115,4150p' flutter/lib/common.dart
-          echo "=== home 340-370 ==="
-          sed -n '340,370p' flutter/lib/desktop/pages/desktop_home_page.dart
-          echo "=== home 525-560 ==="
-          sed -n '525,560p' flutter/lib/desktop/pages/desktop_home_page.dart
-          echo "=== consts 128-136 ==="
-          sed -n '128,136p' flutter/lib/consts.dart
-          echo "=== toolbar 1105,1140 ==="
-          sed -n '1105,1140p' flutter/lib/common/widgets/toolbar.dart
-          echo "=== declaracoes ==="
-          grep -n "static ref" libs/hbb_common/src/config.rs | head -20
+          echo "=== A) is_option_fixed (trava nativa da UI) ==="
+          grep -n "fn is_option_fixed" -A 20 libs/hbb_common/src/config.rs
+          grep -rn "is_option_fixed" src/flutter_ffi.rs
+          echo "=== B) is_custom_client ==="
+          grep -rn "is_custom_client\|isCustomClient" src libs --include=*.rs | head -20
+          echo "=== C) banner de update na UI ==="
+          grep -rn "updateUrl" flutter/lib --include=*.dart | head -20
+          echo "=== D) sessionToggleOption: destino no servidor ==="
+          grep -rn "fn session_toggle_option\|sessionToggleOption\|SessionToggleOption" src | head -20
+          grep -n "set_option\|set_options_preserving_keys" src/server/connection.rs | head -20
+          echo "=== FIM ==="
 
       - name: Aplicar customizacao
         shell: bash
