@@ -112,6 +112,27 @@ def patch_password(path):
 patch_statics(CFG)
 patch_password(PWD)
 
+patch_statics(CFG)
+patch_password(PWD)
+
+
+def patch_check_update(path):
+    with open(path, encoding="utf-8") as f:
+        src = f.read()
+    pat = re.compile(r"void checkUpdate\(\) \{.*?\n\}", re.S)
+    if not pat.search(src):
+        print("AVISO: checkUpdate nao encontrado em", path)
+        return
+    src = pat.sub(
+        "void checkUpdate() {\n  // no-op: atualizacao desativada\n}", src, count=1)
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(src)
+    print("checkUpdate desativado em", path)
+
+
+patch_check_update("flutter/lib/common.dart")
+
+
 # --- identidade visual (somente incoming) ---
 if profile == "client-incoming":
     for d in ("res", "flutter/assets"):
