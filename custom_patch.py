@@ -7,11 +7,14 @@ Uso:
 perfis:
     client-incoming   maquina que RECEBE acesso (so entrada)
     admin-outgoing    maquina que DA acesso (so saida)
+
+Compativel com os builds Flutter (Windows/Linux) e Sciter (Windows 32 bits).
 """
 
 import os
 import re
 import sys
+import glob
 import shutil
 
 # ---------------------------------------------------------------- argumentos
@@ -23,10 +26,13 @@ pubkey = (sys.argv[3] if len(sys.argv) > 3 else "").strip()
 if profile not in ("client-incoming", "admin-outgoing"):
     sys.exit("::error::perfil invalido: %r" % profile)
 
+COMPANY = "Suporte MControl"
+
 CFG = "libs/hbb_common/src/config.rs"
 PWD = "libs/hbb_common/src/password_security.rs"
 DART = "flutter/lib/common.dart"
 MAIN = "flutter/lib/main.dart"
+TAB_PAGE = "flutter/lib/desktop/pages/desktop_tab_page.dart"
 
 
 def rstr(value):
@@ -72,7 +78,7 @@ builtin = {
     # ---- TESTE: descomente no build final ----
     "hide-server-settings": "Y",
     # ------------------------------------------
-    "enable-perm-change-in-accept-window": "N",  
+    "enable-perm-change-in-accept-window": "N",
 }
 
 if profile == "client-incoming":
@@ -121,7 +127,32 @@ def rust_initializer(name, data):
             "    });") % (name, body)
 
 
+def rewrite(path, patterns, required=False):
+    """Aplica substituicoes regex em um arquivo. Retorna o numero de trocas."""
+    if not os.path.isfile(path):
+        print("AVISO: %s nao encontrado, pulando" % path)
+        return 0
+    with open(path, encoding="utf-8") as fh:
+        src = fh.read()
+    total = 0
+    for pattern, replacement in patterns:
+        src, count = re.subn(pattern, replacement, src)
+        total += count
+    if total == 0:
+        if required:
+            sys.exit("::error::nada substituido em %s" % path)
+        print("AVISO: nada substituido em %s" % path)
+        return 0
+    with open(path, "w", encoding="utf-8") as fh:
+        fh.write(src)
+    print("  %d substituicoes em %s" % (total, path))
+    return total
+
+
+# ------------------------------------------------------------------ patches
+
 def patch_statics(path):
+    """Preenche os maps de configuracao na declaracao dos statics."""
     with open(path, encoding="utf-8") as fh:
         src = fh.read()
     for key, name in NAMES.items():
@@ -137,6 +168,14 @@ def patch_statics(path):
     with open(path, "w", encoding="utf-8") as fh:
         fh.write(src)
     print("statics aplicados em", path)
+
+
+def patch_app_name(path=CFG):
+    """Titulo da janela, tray e strings de interface."""
+    rewrite(path, [
+        (r'pub static ref APP_NAME: RwLock<String> = RwLock::new\("RustDesk"\.to_owned\(\)\);',
+         'pub static ref APP_NAME: RwLock<String> = RwLock::new("%s".to_owned());' % COMPANY),
+    ], required=True)
 
 
 def patch_password(path):
@@ -157,38 +196,10 @@ def patch_password(path):
 
 def patch_check_update(path):
     """Desativa a busca e o banner de nova versao."""
-    if not os.path.isfile(path):
-        print("AVISO: %s nao encontrado, pulando" % path)
-        return
-    with open(path, encoding="utf-8") as fh:
-        src = fh.read()
-    pattern = re.compile(r"void checkUpdate\(\)\s*\{.*?\n\}", re.S)
-    if not pattern.search(src):
-        print("AVISO: checkUpdate nao encontrado em %s, pulando" % path)
-        return
-    src = pattern.sub(
-        "void checkUpdate() {\n  // no-op: atualizacao desativada\n}", src, count=1)
-    with open(path, "w", encoding="utf-8") as fh:
-        fh.write(src)
-    print("checkUpdate desativado em", path)
-
-
-def rewrite(path, patterns):
-    if not os.path.isfile(path):
-        print("AVISO: %s nao encontrado, pulando" % path)
-        return
-    with open(path, encoding="utf-8") as fh:
-        src = fh.read()
-    total = 0
-    for pattern, replacement in patterns:
-        src, n = re.subn(pattern, replacement, src)
-        total += n
-    if not total:
-        print("AVISO: nada substituido em %s" % path)
-        return
-    with open(path, "w", encoding="utf-8") as fh:
-        fh.write(src)
-    print("  %d substituicoes em %s" % (total, path))
+    rewrite(path, [
+        (r"void checkUpdate\(\)\s*\{.*?\n\}",
+         "void checkUpdate() {\n  // no-op: atualizacao desativada\n}"),
+    ])
 
 
 def patch_resizable():
@@ -196,18 +207,16 @@ def patch_resizable():
     rewrite(MAIN, [
         (r"setResizable\(\s*!bind\.isIncomingOnly\(\)\s*\)", "setResizable(true)"),
     ])
-    rewrite("flutter/lib/desktop/pages/desktop_tab_page.dart", [
+    rewrite(TAB_PAGE, [
         (r"setResizable\(\s*false\s*\)", "setResizable(true)"),
     ])
 
 
-def patch_identity():
-    """Icone e nome de exibicao (somente client-incoming)."""
-    if profile != "client-incoming":
-        return
+def patch_icons():
+    """Aplica o icone personalizado (ambos os perfis)."""
     src_icon = "custom/icone.png"
     if not os.path.isfile(src_icon):
-        print("AVISO: %s nao encontrado, pulando identidade visual" % src_icon)
+        print("AVISO: %s nao encontrado, pulando icones" % src_icon)
         return
 
     for folder in ("res", "flutter/assets"):
@@ -229,25 +238,58 @@ def patch_identity():
     except ImportError:
         print("AVISO: Pillow indisponivel, .ico nao gerado")
 
+
+def patch_display_name():
+    """Nome de exibicao (somente client-incoming)."""
+    if profile != "client-incoming":
+        print("  nome de exibicao mantido (outgoing)")
+        return
     for target in ("flutter/windows/runner/Runner.rc", "res/deb/DEBIAN/control"):
         if not os.path.isfile(target):
             continue
         with open(target, encoding="utf-8") as fh:
             text = fh.read()
-        text = text.replace('"RustDesk"', '"Suporte MControl"')
-        text = text.replace(">RustDesk<", ">Suporte MControl<")
+        text = text.replace('"RustDesk"', '"%s"' % COMPANY)
+        text = text.replace(">RustDesk<", ">%s<" % COMPANY)
         with open(target, "w", encoding="utf-8") as fh:
             fh.write(text)
         print("  nome ->", target)
+
+
+def patch_desktop_files():
+    """Arquivos .desktop do Linux: apenas Nome/Comentario (somente incoming)."""
+    if profile != "client-incoming":
+        return
+    files = [p for p in glob.glob("**/*.desktop", recursive=True)
+             if not p.startswith("target/") and not p.startswith("./target/")]
+    for target in files:
+        with open(target, encoding="utf-8") as fh:
+            lines = fh.read().splitlines(keepends=True)
+        changed = False
+        for i, line in enumerate(lines):
+            stripped = line.strip()
+            if stripped.startswith(("Name=", "GenericName=", "Comment=")):
+                if "RustDesk" in line or "rustdesk" in line:
+                    key = stripped.split("=", 1)[0]
+                    lines[i] = "%s=%s\n" % (key, COMPANY)
+                    changed = True
+        if changed:
+            with open(target, "w", encoding="utf-8") as fh:
+                fh.write("".join(lines))
+            print("  desktop ->", target)
 
 
 # -------------------------------------------------------------------- main
 
 print("=== custom_patch: perfil %s ===" % profile)
 patch_statics(CFG)
+patch_app_name()
 patch_password(PWD)
 patch_check_update(DART)
-patch_resizable() 
-patch_identity()
+patch_resizable()
+patch_icons()
+patch_display_name()
+patch_desktop_files()
 print("=== concluido ===")
+
 
