@@ -2,7 +2,7 @@
 """Customizacao do cliente RustDesk para builds de suporte tecnico.
 
 Uso:
-    python3 custom_patch.py <perfil> <servidor> <chave_publica>
+    python3 custom_patch.py <perfil> <nome> <servidor> <chave_publica>
 
 perfis:
     client-incoming   maquina que RECEBE acesso (so entrada)
@@ -20,13 +20,20 @@ import shutil
 # ---------------------------------------------------------------- argumentos
 
 profile = (sys.argv[1] if len(sys.argv) > 1 else "").strip()
-server = (sys.argv[2] if len(sys.argv) > 2 else "").strip()
-pubkey = (sys.argv[3] if len(sys.argv) > 3 else "").strip()
+company = (sys.argv[2] if len(sys.argv) > 2 else "").strip()
+server = (sys.argv[3] if len(sys.argv) > 3 else "").strip()
+pubkey = (sys.argv[4] if len(sys.argv) > 4 else "").strip()
 
 if profile not in ("client-incoming", "admin-outgoing"):
     sys.exit("::error::perfil invalido: %r" % profile)
+if not company:
+    sys.exit("::error::nome do programa vazio")
+if '"' in company or "\\" in company:
+    sys.exit("::error::nome do programa nao pode conter aspas ou barras invertidas")
+if any(c in company for c in '"\\='):
+    sys.exit("::error::nome do programa contem caractere invalido")
 
-COMPANY = "Suporte MControl"
+COMPANY = company
 
 CFG = "libs/hbb_common/src/config.rs"
 PWD = "libs/hbb_common/src/password_security.rs"
