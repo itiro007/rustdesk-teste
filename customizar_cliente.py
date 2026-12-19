@@ -73,10 +73,10 @@ DEFAULT_OFF = {
 # Chaves em OVERWRITE_SETTINGS ficam imunes a alteracao:
 # is_option_can_save() retorna false e set_option() recusa gravar.
 overwrite = {
-    # ---- TESTE: descomente no build final ----
+    # ---- COMENTAR CASO QUEIRA QUE O SERVER SEJA O PUBLICO ----
     "custom-rendezvous-server": server,
     "key": pubkey,
-    # ------------------------------------------
+    # ---------------------------------------------------------
     "allow-remote-config-modification": "N",
     "enable-check-update": "N",
 }
@@ -87,10 +87,10 @@ local = {
 }
 
 builtin = {
-    # ---- TESTE: descomente no build final ----
     "hide-server-settings": "Y",
-    # ------------------------------------------
-    "enable-perm-change-in-accept-window": "N",
+    # ---- CASO QUEIRA TRAVAR AS OPÇÕES DE PERMISSÕES CLICADAS PELO CLIENTE DURANTE A CONEXÃO ----
+    # "enable-perm-change-in-accept-window": "N",
+    # --------------------------------------------------------------------------------------------
 }
 
 if profile == "client-incoming":
