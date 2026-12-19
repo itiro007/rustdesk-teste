@@ -49,21 +49,26 @@ def rstr(value):
 
 # ------------------------------------------------------------------ conteudo
 
-# Permissoes forcadas durante a sessao (somente client-incoming).
-# NUNCA incluir enable-block-input (trava o teclado do cliente)
-# nem enable-privacy-mode (esconde a tela do cliente).
-PERMS = {
+# Travadas sempre ligadas: o suporte precisa funcionar sem dependencia
+# de acao do cliente. Risco considerado baixo.
+LOCKED = {
     "enable-keyboard": "Y",
-    "enable-clipboard": "Y",
-    "enable-file-transfer": "Y",
-    "enable-file-copy-paste": "Y",
     "enable-audio": "Y",
-    "enable-camera": "Y",
-    "enable-remote-printer": "Y",
-    "enable-tunnel": "Y",
+    "enable-clipboard": "Y",
     "enable-remote-restart": "Y",
-    "enable-terminal": "Y",
 }
+
+# Desligadas por padrao: o tecnico pede e o cliente habilita na
+# janela de aceite quando a demanda exigir.
+DEFAULT_OFF = {
+    "enable-file-transfer": "N",
+    "enable-file-copy-paste": "N",
+    "enable-camera": "N",
+    "enable-remote-printer": "N",
+    "enable-tunnel": "N",
+    "enable-terminal": "N",
+}
+
 
 # Chaves em OVERWRITE_SETTINGS ficam imunes a alteracao:
 # is_option_can_save() retorna false e set_option() recusa gravar.
@@ -89,7 +94,7 @@ builtin = {
 }
 
 if profile == "client-incoming":
-    overwrite.update(PERMS)
+    overwrite.update(LOCKED)
     overwrite["access-mode"] = "incoming"
     overwrite["approve-mode"] = "password"
     hard = {
@@ -119,6 +124,7 @@ DATA = {
     "local": local,
     "builtin": builtin,
     "hard": hard,
+    "defaults": DEFAULT_OFF,
 }
 
 
