@@ -121,6 +121,27 @@ jobs:
           persist-credentials: false
           submodules: recursive
 
+      - name: Diagnostico de permissoes
+        shell: bash
+        run: |
+          echo "===== 1) ONDE O RUST APLICA enable-file-transfer ====="
+          grep -rn "enable-file-transfer" src/ libs/ || echo "(nao encontrado em src/ libs/)"
+
+          echo ""
+          echo "===== 2) JANELA DE ACEITE: como grava ====="
+          grep -n "kOptionEnablePermChangeInAcceptWindow" -B 10 -A 30 flutter/lib/desktop/pages/server_page.dart || echo "(nao encontrado)"
+
+          echo ""
+          echo "===== 3) kOptionEnableFileTransfer: todos os usos ====="
+          grep -rn "kOptionEnableFileTransfer" flutter/lib/ || echo "(nao encontrado)"
+
+          echo ""
+          echo "===== 4) option2bool ====="
+          grep -n "fn option2bool" -A 20 libs/hbb_common/src/config.rs
+
+          echo ""
+          echo "===== 5) FIM ==="
+          
       - name: Diagnostico completo
         shell: bash
         run: |
@@ -559,6 +580,7 @@ jobs:
           persist-credentials: false
           submodules: recursive 
 
+      
       - name: Aplicar customizacao
         shell: bash
         run: |
