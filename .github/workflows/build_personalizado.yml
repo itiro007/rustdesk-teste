@@ -733,51 +733,6 @@ jobs:
           path: ./SignOutput/rustdesk-*-x86-sciter.exe
           if-no-files-found: error
 
-  build-rustdesk-android-teste:
-    name: teste vcpkg android
-    runs-on: ubuntu-24.04
-    if: ${{ inputs.perfil == 'admin-outgoing' }}
-    steps:
-      - name: Checkout source code
-        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
-        with:
-          persist-credentials: false
-          submodules: recursive
-
-      - uses: nttld/setup-ndk@ed92fe6cadad69be94a966a7ee3271275e62f779 # v1
-        id: setup-ndk
-        with:
-          ndk-version: ${{ env.NDK_VERSION }}
-          add-to-path: true
-
-      # >>> AQUI ESTÁ A MUDANÇA: commit ANTIGO do vcpkg <<<
-      - name: Setup vcpkg (commit antigo)
-        uses: lukka/run-vcpkg@b1a0dd252f06b9e25b3c022a9a03bd7a427fb6a2 # v11
-        with:
-          vcpkgDirectory: /opt/artifacts/vcpkg
-          vcpkgGitCommitId: 6f29f12e82a8293156836ad81cc9bf5af41fe836
-          doNotCache: true
-
-      - name: Teste pkgconf (commit antigo)
-        env:
-          VCPKG_DEFAULT_HOST_TRIPLET: arm64-android
-          VCPKG_OVERLAY_TRIPLETS: ${{ github.workspace }}/res/vcpkg-triplets
-          VCPKG_OVERLAY_PORTS: ${{ github.workspace }}/res/vcpkg
-          ANDROID_NDK_HOME: ${{ steps.setup-ndk.outputs.ndk-path }}
-          ANDROID_NDK_ROOT: ${{ steps.setup-ndk.outputs.ndk-path }}
-        run: |
-          set +e
-          /opt/artifacts/vcpkg/vcpkg install --classic pkgconf:arm64-android
-          status=$?
-          set -e
-          echo "=== exit code: $status ==="
-          find /opt/artifacts/vcpkg/buildtrees/pkgconf -name "*-out.log" -o -name "*-err.log" | while read -r f; do
-            echo "----- $f -----"
-            tail -n 60 "$f"
-          done
-          exit $status
-        shell: bash
-
   build-rustdesk-android:
     # ------------- DESATIVAR ESSA COMPILAÇÃO------------
     if: false
@@ -854,7 +809,8 @@ jobs:
         uses: lukka/run-vcpkg@b1a0dd252f06b9e25b3c022a9a03bd7a427fb6a2 # v11
         with:
           vcpkgDirectory: /opt/artifacts/vcpkg
-          vcpkgGitCommitId: ${{ env.VCPKG_COMMIT_ID }}
+          # Android precisa de commit antigo: pkgconf 3.x nao compila no bionic (nl_langinfo)
+          vcpkgGitCommitId: 6f29f12e82a8293156836ad81cc9bf5af41fe836
           doNotCache: true
 
       - name: Install vcpkg dependencies
