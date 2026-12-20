@@ -94,7 +94,7 @@ builtin = {
 }
 
 if profile == "client-incoming":
-    overwrite.update(LOCKED)
+    overwrite.update(LOCKED) 
     overwrite["access-mode"] = "incoming"
     overwrite["approve-mode"] = "password"
     hard = {
@@ -114,17 +114,18 @@ else:
 
 NAMES = {
     "overwrite": "OVERWRITE_SETTINGS",
+    "defaults":  "DEFAULT_SETTINGS", 
     "local": "OVERWRITE_LOCAL_SETTINGS",
     "builtin": "BUILTIN_SETTINGS",
     "hard": "HARD_SETTINGS",
 }
-
+ 
 DATA = {
     "overwrite": overwrite,
+    "defaults":  DEFAULT_OFF,
     "local": local,
     "builtin": builtin,
-    "hard": hard,
-    "defaults": DEFAULT_OFF,
+    "hard": hard, 
 }
 
 
