@@ -121,26 +121,77 @@ jobs:
           persist-credentials: false
           submodules: recursive
 
-      - name: Diagnostico de permissoes
+      - name: Diagnostico completo de permissoes
         shell: bash
         run: |
-          echo "===== 1) ONDE O RUST APLICA enable-file-transfer ====="
-          grep -rn "enable-file-transfer" src/ libs/ || echo "(nao encontrado em src/ libs/)"
+          set +e
+
+          echo "##### 0 VARREDURA TOTAL DO LITERAL #####"
+          grep -rn --binary-files=without-match "enable-file-transfer" . \
+            --exclude-dir=target --exclude-dir=.git --exclude-dir=build \
+            2>/dev/null
 
           echo ""
-          echo "===== 2) JANELA DE ACEITE: como grava ====="
-          grep -n "kOptionEnablePermChangeInAcceptWindow" -B 10 -A 30 flutter/lib/desktop/pages/server_page.dart || echo "(nao encontrado)"
+          echo "##### 1 RUST: USO DA CONSTANTE #####"
+          grep -rn "OPTION_ENABLE_FILE_TRANSFER" src/ libs/ 2>/dev/null
 
           echo ""
-          echo "===== 3) kOptionEnableFileTransfer: todos os usos ====="
-          grep -rn "kOptionEnableFileTransfer" flutter/lib/ || echo "(nao encontrado)"
+          echo "##### 2 connection.rs: leituras de opcoes #####"
+          grep -n "get_bool_option\|get_option\|Config::" src/server/connection.rs 2>/dev/null | head -80
 
           echo ""
-          echo "===== 4) option2bool ====="
-          grep -n "fn option2bool" -A 20 libs/hbb_common/src/config.rs
+          echo "##### 3 PeerInfo: estrutura #####"
+          grep -rn "pub struct PeerInfo" -A 45 libs/hbb_common/src/ 2>/dev/null
 
           echo ""
-          echo "===== 5) FIM ==="
+          echo "##### 4 server_model.dart: linhas 180-360 #####"
+          sed -n '180,360p' flutter/lib/models/server_model.dart 2>/dev/null
+
+          echo ""
+          echo "##### 5 server_page.dart: area dos checkboxes #####"
+          grep -n "GridView.count\|canModifyPermission\|Checkbox\|Obx" \
+            flutter/lib/desktop/pages/server_page.dart 2>/dev/null | head -40
+          echo "--- corpo ---"
+          sed -n '690,800p' flutter/lib/desktop/pages/server_page.dart 2>/dev/null
+
+          echo ""
+          echo "##### 6 PermChangeInAcceptWindow: todos os usos #####"
+          grep -rn "kOptionEnablePermChangeInAcceptWindow\|enable-perm-change-in-accept-window" \
+            src/ libs/ flutter/ 2>/dev/null
+
+          echo ""
+          echo "##### 7 Dart: mecanismo de peer option #####"
+          grep -rn "mainSetPeerOption\|mainGetPeerOption\|setPeerOption\|getPeerOption" \
+            flutter/lib/ 2>/dev/null | head -50
+
+          echo ""
+          echo "##### 8 Rust: peer option #####"
+          grep -rn "peer_option\|PeerOption\|set_peer_option\|get_peer_option" \
+            libs/hbb_common/src/ src/ 2>/dev/null | head -50
+
+          echo ""
+          echo "##### 9 config.rs: get_or / get_option / set_option #####"
+          sed -n '1375,1450p' libs/hbb_common/src/config.rs 2>/dev/null
+
+          echo ""
+          echo "##### 10 config.rs: is_option_can_save e vizinhos #####"
+          sed -n '2880,2960p' libs/hbb_common/src/config.rs 2>/dev/null
+
+          echo ""
+          echo "##### 11 COMPARACAO: file-copy-paste (funciona em tempo real) #####"
+          grep -rn "enable-file-copy-paste\|OPTION_ENABLE_FILE_COPY_PASTE" src/ libs/ flutter/ 2>/dev/null
+
+          echo ""
+          echo "##### 12 toolbar.dart: botao de arquivos #####"
+          grep -n "FileTransfer\|file-transfer\|Files\|files" \
+            flutter/lib/common/widgets/toolbar.dart 2>/dev/null | head -40
+
+          echo ""
+          echo "##### 13 COMPARACAO: teclado/mouse (estado por sessao) #####"
+          grep -n "class KeyboardEnabledState" -A 30 flutter/lib/common/shared_state.dart 2>/dev/null
+
+          echo ""
+          echo "##### 14 FIM #####"
           
       - name: Diagnostico completo
         shell: bash
