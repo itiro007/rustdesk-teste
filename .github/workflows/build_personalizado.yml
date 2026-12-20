@@ -750,14 +750,15 @@ jobs:
           ndk-version: ${{ env.NDK_VERSION }}
           add-to-path: true
 
-      - name: Setup vcpkg
+      # >>> AQUI ESTÁ A MUDANÇA: commit ANTIGO do vcpkg <<<
+      - name: Setup vcpkg (commit antigo)
         uses: lukka/run-vcpkg@b1a0dd252f06b9e25b3c022a9a03bd7a427fb6a2 # v11
         with:
           vcpkgDirectory: /opt/artifacts/vcpkg
-          vcpkgGitCommitId: ${{ env.VCPKG_COMMIT_ID }}
+          vcpkgGitCommitId: 6f29f12e82a8293156836ad81cc9bf5af41fe836
           doNotCache: true
 
-      - name: Teste pkgconf (API 24)
+      - name: Teste pkgconf (commit antigo)
         env:
           VCPKG_DEFAULT_HOST_TRIPLET: arm64-android
           VCPKG_OVERLAY_TRIPLETS: ${{ github.workspace }}/res/vcpkg-triplets
@@ -765,25 +766,17 @@ jobs:
           ANDROID_NDK_HOME: ${{ steps.setup-ndk.outputs.ndk-path }}
           ANDROID_NDK_ROOT: ${{ steps.setup-ndk.outputs.ndk-path }}
         run: |
-          sed -i 's/VCPKG_CMAKE_SYSTEM_VERSION 21/VCPKG_CMAKE_SYSTEM_VERSION 24/' \
-            res/vcpkg-triplets/arm64-android.cmake
-          grep SYSTEM_VERSION res/vcpkg-triplets/arm64-android.cmake
-
           set +e
           /opt/artifacts/vcpkg/vcpkg install --classic pkgconf:arm64-android
           status=$?
           set -e
-
           echo "=== exit code: $status ==="
-          echo "=== logs encontrados ==="
           find /opt/artifacts/vcpkg/buildtrees/pkgconf -name "*-out.log" -o -name "*-err.log" | while read -r f; do
             echo "----- $f -----"
-            tail -n 80 "$f"
+            tail -n 60 "$f"
           done
           exit $status
         shell: bash
-
-
 
   build-rustdesk-android:
     # ------------- DESATIVAR ESSA COMPILAÇÃO------------
