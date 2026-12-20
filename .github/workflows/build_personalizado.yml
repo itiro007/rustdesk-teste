@@ -68,7 +68,7 @@ jobs:
     with:
       use-cache: ${{ !inputs.upload-artifact }}
 
-  build-RustDeskTempTopMostWindow:
+  RustDeskTempTopMostWindow:
     uses: ./.github/workflows/third-party-RustDeskTempTopMostWindow.yml
     strategy:
       fail-fast: false
@@ -85,12 +85,12 @@ jobs:
       platform: ${{ matrix.job.platform }}
       target_version: Windows10
 
-  build-for-windows-flutter:
+  for-windows-flutter:
     # ------------- DESATIVAR ESSA COMPILAÇÃO------------
     if: false
     # ---------------------------------------------------
     name: ${{ matrix.job.target }}
-    needs: [build-RustDeskTempTopMostWindow, generate-bridge]
+    needs: [RustDeskTempTopMostWindow, generate-bridge]
     runs-on: ${{ matrix.job.os }}
     strategy:
       fail-fast: false
@@ -757,7 +757,7 @@ jobs:
           vcpkgGitCommitId: ${{ env.VCPKG_COMMIT_ID }}
           doNotCache: true
 
-      - name: Teste isolado pkgconf
+      - name: Teste pkgconf (API 24)
         env:
           VCPKG_BUILD_TYPE: release
           VCPKG_DEFAULT_HOST_TRIPLET: arm64-android
@@ -766,11 +766,14 @@ jobs:
           ANDROID_NDK_HOME: ${{ steps.setup-ndk.outputs.ndk-path }}
           ANDROID_NDK_ROOT: ${{ steps.setup-ndk.outputs.ndk-path }}
         run: |
-          echo "=== overlay triplets ==="
-          ls -l res/vcpkg-triplets || true
-          cat res/vcpkg-triplets/arm64-android.cmake || true
+          echo "=== antes ==="
+          grep SYSTEM_VERSION res/vcpkg-triplets/arm64-android.cmake
+          sed -i 's/VCPKG_CMAKE_SYSTEM_VERSION 21/VCPKG_CMAKE_SYSTEM_VERSION 24/' \
+            res/vcpkg-triplets/arm64-android.cmake
+          echo "=== depois ==="
+          grep SYSTEM_VERSION res/vcpkg-triplets/arm64-android.cmake
           echo "=== instalando pkgconf ==="
-          /opt/artifacts/vcpkg/vcpkg install pkgconf:arm64-android
+          /opt/artifacts/vcpkg/vcpkg install --classic pkgconf:arm64-android
         shell: bash
 
 
