@@ -291,6 +291,39 @@ def patch_desktop_files():
                 fh.write("".join(lines))
             print("  desktop ->", target)
 
+def patch_android():
+    """Nome do app e icone do launcher Android."""
+    # --- nome (strings.xml) ---
+    for path in glob.glob("flutter/android/app/src/main/res/values*/strings.xml"):
+        with open(path, encoding="utf-8") as fh:
+            text = fh.read()
+        new = re.sub(r'(<string name="app_name">)[^<]*(</string>)',
+                     r"\g<1>%s\g<2>" % COMPANY, text)
+        if new != text:
+            with open(path, "w", encoding="utf-8") as fh:
+                fh.write(new)
+            print("  android label ->", path)
+
+    # --- icone ---
+    src_icon = "custom/icone.png"
+    if not os.path.isfile(src_icon):
+        return
+    try:
+        from PIL import Image
+        icon = Image.open(src_icon)
+        sizes = {"mdpi": 48, "hdpi": 72, "xhdpi": 96, "xxhdpi": 144, "xxxhdpi": 192}
+        for folder, size in sizes.items():
+            base = "flutter/android/app/src/main/res/mipmap-%s" % folder
+            if not os.path.isdir(base):
+                continue
+            for name in ("ic_launcher.png", "ic_launcher_round.png", "ic_launcher_foreground.png"):
+                target = os.path.join(base, name)
+                if os.path.isfile(target):
+                    icon.resize((size, size), Image.LANCZOS).save(target)
+                    print("  android ico ->", target)
+    except ImportError:
+        print("AVISO: Pillow indisponivel, icone android nao gerado")
+
 
 # -------------------------------------------------------------------- main
 
@@ -303,6 +336,7 @@ patch_resizable()
 patch_icons()
 patch_display_name()
 patch_desktop_files()
+patch_android()
 print("=== concluido ===")
 
 
