@@ -254,10 +254,6 @@ def patch_icons():
 
 
 def patch_display_name():
-    """Nome de exibicao (somente client-incoming)."""
-    if profile != "client-incoming":
-        print("  nome de exibicao mantido (outgoing)")
-        return
     for target in ("flutter/windows/runner/Runner.rc", "res/deb/DEBIAN/control"):
         if not os.path.isfile(target):
             continue
@@ -270,10 +266,7 @@ def patch_display_name():
         print("  nome ->", target)
 
 
-def patch_desktop_files():
-    """Arquivos .desktop do Linux: apenas Nome/Comentario (somente incoming)."""
-    if profile != "client-incoming":
-        return
+def patch_desktop_files(): 
     files = [p for p in glob.glob("**/*.desktop", recursive=True)
              if not p.startswith("target/") and not p.startswith("./target/")]
     for target in files:
