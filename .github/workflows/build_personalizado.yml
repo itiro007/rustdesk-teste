@@ -11,7 +11,7 @@ on:
          - client-incoming
          - admin-outgoing
      nome:
-       description: 'Nome do Programa'
+       description: 'Nome do Programa Sem Espaço'
        required: true
        type: string
      servidor:
