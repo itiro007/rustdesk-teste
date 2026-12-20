@@ -189,6 +189,11 @@ jobs:
           echo ""
           echo "##### 13 COMPARACAO: teclado/mouse (estado por sessao) #####"
           grep -n "class KeyboardEnabledState" -A 30 flutter/lib/common/shared_state.dart 2>/dev/null
+          
+          echo ""
+          grep -n "fn permission" -A 25 src/server/connection.rs
+          grep -n "control_permissions" src/server/connection.rs | head -20
+          grep -n "cm_switch_permission" -A 30 src/ui_cm_interface.rs src/flutter_ffi.rs | head -80
 
           echo ""
           echo "##### 14 FIM #####"
