@@ -759,22 +759,30 @@ jobs:
 
       - name: Teste pkgconf (API 24)
         env:
-          VCPKG_BUILD_TYPE: release
           VCPKG_DEFAULT_HOST_TRIPLET: arm64-android
           VCPKG_OVERLAY_TRIPLETS: ${{ github.workspace }}/res/vcpkg-triplets
           VCPKG_OVERLAY_PORTS: ${{ github.workspace }}/res/vcpkg
           ANDROID_NDK_HOME: ${{ steps.setup-ndk.outputs.ndk-path }}
           ANDROID_NDK_ROOT: ${{ steps.setup-ndk.outputs.ndk-path }}
         run: |
-          echo "=== antes ==="
-          grep SYSTEM_VERSION res/vcpkg-triplets/arm64-android.cmake
           sed -i 's/VCPKG_CMAKE_SYSTEM_VERSION 21/VCPKG_CMAKE_SYSTEM_VERSION 24/' \
             res/vcpkg-triplets/arm64-android.cmake
-          echo "=== depois ==="
           grep SYSTEM_VERSION res/vcpkg-triplets/arm64-android.cmake
-          echo "=== instalando pkgconf ==="
+
+          set +e
           /opt/artifacts/vcpkg/vcpkg install --classic pkgconf:arm64-android
+          status=$?
+          set -e
+
+          echo "=== exit code: $status ==="
+          echo "=== logs encontrados ==="
+          find /opt/artifacts/vcpkg/buildtrees/pkgconf -name "*-out.log" -o -name "*-err.log" | while read -r f; do
+            echo "----- $f -----"
+            tail -n 80 "$f"
+          done
+          exit $status
         shell: bash
+
 
 
   build-rustdesk-android:
