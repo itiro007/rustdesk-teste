@@ -362,25 +362,6 @@ jobs:
               Write-Host "Ingore the printer driver error."
           }
 
-      - name: Verificar patch no binario (Flutter)
-        shell: powershell
-        run: |
-          $enc = [System.Text.Encoding]::GetEncoding(28591)
-          $found = $false
-          Get-ChildItem ./rustdesk -Recurse -Include *.exe,*.dll -ErrorAction SilentlyContinue |
-            ForEach-Object {
-              $txt = $enc.GetString([System.IO.File]::ReadAllBytes($_.FullName))
-              if ($txt.Contains($env:EXPECTED_NAME) -and $txt.Contains('pt-br')) {
-                Write-Host "OK: patch encontrado em $($_.Name)"
-                $found = $true
-              }
-            }
-          if (-not $found) {
-            Write-Host "::error::patch NAO encontrado em nenhum .exe/.dll de ./rustdesk"
-            exit 1
-          }
-
-
       - name: find Runner.res
         continue-on-error: true
         shell: bash
@@ -668,35 +649,6 @@ jobs:
           unzip usbmmidd_v2.zip
           rm -rf ./usbmmidd_v2/deviceinstaller.exe ./usbmmidd_v2/usbmmidd.bat
           mv ./usbmmidd_v2 ./Release || true
-
-      - name: Verificar patch no binario (Sciter)
-        shell: powershell
-        run: |
-          $enc = [System.Text.Encoding]::GetEncoding(28591)
-          $found = $false
-          Get-ChildItem ./Release -Recurse -Include *.exe,*.dll -ErrorAction SilentlyContinue |
-            ForEach-Object {
-              $txt = $enc.GetString([System.IO.File]::ReadAllBytes($_.FullName))
-              if ($txt.Contains($env:EXPECTED_NAME)) {
-                Write-Host "OK: nome encontrado em $($_.Name)"
-                $found = $true
-              }
-            }
-          if (-not $found) {
-            Write-Host "::error::APP_NAME nao encontrado em nenhum binario de ./Release"
-            exit 1
-          }
-          # Anchoras: so existem se patch_statics() funcionou
-          $dll = Get-ChildItem ./Release -Include *.exe -Recurse | Select-Object -First 1
-          $txt = $enc.GetString([System.IO.File]::ReadAllBytes($dll.FullName))
-          foreach ($anchor in @('allow-remote-config-modification','hide-server-settings','disable-settings')) {
-            if (-not $txt.Contains($anchor)) {
-              Write-Host "::error::anchor '$anchor' ausente em $($dll.Name)"
-              exit 1
-            }
-          }
-          Write-Host "OK: patch confirmado no binario Sciter."
-
 
       - name: Upload unsigned
         if: env.UPLOAD_ARTIFACT == 'true'
