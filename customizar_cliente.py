@@ -74,8 +74,8 @@ DEFAULT_OFF = {
 # is_option_can_save() retorna false e set_option() recusa gravar.
 overwrite = {
     # ---- COMENTAR CASO QUEIRA QUE O SERVER SEJA O PUBLICO ----
-    "custom-rendezvous-server": server,
-    "key": pubkey,
+    # "custom-rendezvous-server": server,
+    # "key": pubkey,
     # ---------------------------------------------------------
     "allow-remote-config-modification": "N",
     "enable-check-update": "N",
