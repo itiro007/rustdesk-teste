@@ -86,6 +86,9 @@ jobs:
       target_version: Windows10
 
   build-for-windows-flutter:
+    # ------------- DESATIVAR ESSA COMPILAÇÃO------------
+    if: false
+    # ---------------------------------------------------
     name: ${{ matrix.job.target }}
     needs: [build-RustDeskTempTopMostWindow, generate-bridge]
     runs-on: ${{ matrix.job.os }}
@@ -515,9 +518,9 @@ jobs:
 
   # The fallback for the flutter version, we use Sciter for 32bit Windows.
   build-for-windows-sciter:
-   # ------------- DESATIVAR ESSA COMPILAÇÃO------------
-   # if: false
-   # ---------------------------------------------------
+    # ------------- DESATIVAR ESSA COMPILAÇÃO------------
+    if: false
+    # ---------------------------------------------------
     name: ${{ matrix.job.target }} (${{ matrix.job.os }})
     runs-on: ${{ matrix.job.os }}
     strategy:
@@ -730,10 +733,54 @@ jobs:
           path: ./SignOutput/rustdesk-*-x86-sciter.exe
           if-no-files-found: error
 
+  build-rustdesk-android-teste:
+    name: teste vcpkg android
+    runs-on: ubuntu-24.04
+    if: ${{ inputs.perfil == 'admin-outgoing' }}
+    steps:
+      - name: Checkout source code
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          persist-credentials: false
+          submodules: recursive
+
+      - uses: nttld/setup-ndk@ed92fe6cadad69be94a966a7ee3271275e62f779 # v1
+        id: setup-ndk
+        with:
+          ndk-version: ${{ env.NDK_VERSION }}
+          add-to-path: true
+
+      - name: Setup vcpkg
+        uses: lukka/run-vcpkg@b1a0dd252f06b9e25b3c022a9a03bd7a427fb6a2 # v11
+        with:
+          vcpkgDirectory: /opt/artifacts/vcpkg
+          vcpkgGitCommitId: ${{ env.VCPKG_COMMIT_ID }}
+          doNotCache: true
+
+      - name: Teste isolado pkgconf
+        env:
+          VCPKG_BUILD_TYPE: release
+          VCPKG_DEFAULT_HOST_TRIPLET: arm64-android
+          VCPKG_OVERLAY_TRIPLETS: ${{ github.workspace }}/res/vcpkg-triplets
+          VCPKG_OVERLAY_PORTS: ${{ github.workspace }}/res/vcpkg
+          ANDROID_NDK_HOME: ${{ steps.setup-ndk.outputs.ndk-path }}
+          ANDROID_NDK_ROOT: ${{ steps.setup-ndk.outputs.ndk-path }}
+        run: |
+          echo "=== overlay triplets ==="
+          ls -l res/vcpkg-triplets || true
+          cat res/vcpkg-triplets/arm64-android.cmake || true
+          echo "=== instalando pkgconf ==="
+          /opt/artifacts/vcpkg/vcpkg install pkgconf:arm64-android
+        shell: bash
+
+
   build-rustdesk-android:
+    # ------------- DESATIVAR ESSA COMPILAÇÃO------------
+    if: false
+    # ---------------------------------------------------
+    # if: ${{ inputs.perfil == 'admin-outgoing' }}
     name: build android ${{ matrix.job.arch }}
     needs: [generate-bridge]
-    if: ${{ inputs.perfil == 'admin-outgoing' }}
     runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
@@ -884,9 +931,9 @@ jobs:
           if-no-files-found: error
 
   build-rustdesk-linux:
-   # ------------- DESATIVAR ESSA COMPILAÇÃO------------
-   # if: false
-   # ---------------------------------------------------
+    # ------------- DESATIVAR ESSA COMPILAÇÃO------------
+    if: false
+    # ---------------------------------------------------
     needs: [generate-bridge]
     name: build rustdesk linux ${{ matrix.job.target }}
     runs-on: ${{ matrix.job.on }}
