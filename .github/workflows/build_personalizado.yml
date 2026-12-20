@@ -735,9 +735,9 @@ jobs:
 
   build-rustdesk-android:
     # ------------- DESATIVAR ESSA COMPILAÇÃO------------
-    if: false
+    # if: false
     # ---------------------------------------------------
-    # if: ${{ inputs.perfil == 'admin-outgoing' }}
+    if: ${{ inputs.perfil == 'admin-outgoing' }}
     name: build android ${{ matrix.job.arch }}
     needs: [generate-bridge]
     runs-on: ubuntu-24.04
