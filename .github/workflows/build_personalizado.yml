@@ -47,8 +47,8 @@ env:
   FLUTTER_RISCV64_ENGINE: "5a2a6a42cce67f965cf540fcecf616faca624aa1"
   FLUTTER_RISCV64_ENGINE_SHA256: "a305a700a3edc91511beae6d8e7f48b7bde43ae36dcfc43aadf302ea8b1b7b18"
   FLUTTER_ELINUX_VERSION: "3.16.9"
-  TAG_NAME: "${{ inputs.upload-tag }}"
-  VCPKG_BINARY_SOURCES: "clear;x-gha,readwrite"
+  TAG_NAME: "${{ inputs.upload-tag }}" 
+  VCPKG_BINARY_SOURCES: "clear" 
   VCPKG_COMMIT_ID: "9e593bb18ea69cc5095e012465dcd675a822ed0d"
   VCPKG_CMAKE_VERSION: "4.3.0"
   ARMV7_VCPKG_COMMIT_ID: "6f29f12e82a8293156836ad81cc9bf5af41fe836"
@@ -808,6 +808,7 @@ jobs:
 
       - name: Install vcpkg dependencies
         env:
+          VCPKG_BUILD_TYPE: release
           VCPKG_DEFAULT_HOST_TRIPLET: ${{ matrix.job.target == 'aarch64-linux-android' && 'arm64-android' || 'arm-android' }}
         run: |
           case ${{ matrix.job.target }} in
