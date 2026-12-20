@@ -815,14 +815,16 @@ jobs:
 
       - name: Install vcpkg dependencies
         env:
-          VCPKG_BUILD_TYPE: release
           VCPKG_DEFAULT_HOST_TRIPLET: ${{ matrix.job.target == 'aarch64-linux-android' && 'arm64-android' || 'arm-android' }}
         run: |
           case ${{ matrix.job.target }} in
             aarch64-linux-android) ANDROID_TARGET=arm64-v8a ;;
             armv7-linux-androideabi) ANDROID_TARGET=armeabi-v7a ;;
           esac
+          # Android usa commit antigo do vcpkg, que nao conhece as versoes do manifest
+          mv vcpkg.json vcpkg.json.disabled || true
           ./flutter/build_android_deps.sh "${ANDROID_TARGET}"
+          mv vcpkg.json.disabled vcpkg.json || true
         shell: bash
 
       - name: Restore bridge files
