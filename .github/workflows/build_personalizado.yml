@@ -121,143 +121,172 @@ jobs:
           persist-credentials: false
           submodules: recursive
 
-      - name: Diagnostico completo de permissoes
-        shell: bash
-        run: |
-          set +e
-
-          echo "##### 0 VARREDURA TOTAL DO LITERAL #####"
-          grep -rn --binary-files=without-match "enable-file-transfer" . \
-            --exclude-dir=target --exclude-dir=.git --exclude-dir=build \
-            2>/dev/null
-
-          echo ""
-          echo "##### 1 RUST: USO DA CONSTANTE #####"
-          grep -rn "OPTION_ENABLE_FILE_TRANSFER" src/ libs/ 2>/dev/null
-
-          echo ""
-          echo "##### 2 connection.rs: leituras de opcoes #####"
-          grep -n "get_bool_option\|get_option\|Config::" src/server/connection.rs 2>/dev/null | head -80
-
-          echo ""
-          echo "##### 3 PeerInfo: estrutura #####"
-          grep -rn "pub struct PeerInfo" -A 45 libs/hbb_common/src/ 2>/dev/null
-
-          echo ""
-          echo "##### 4 server_model.dart: linhas 180-360 #####"
-          sed -n '180,360p' flutter/lib/models/server_model.dart 2>/dev/null
-
-          echo ""
-          echo "##### 5 server_page.dart: area dos checkboxes #####"
-          grep -n "GridView.count\|canModifyPermission\|Checkbox\|Obx" \
-            flutter/lib/desktop/pages/server_page.dart 2>/dev/null | head -40
-          echo "--- corpo ---"
-          sed -n '690,800p' flutter/lib/desktop/pages/server_page.dart 2>/dev/null
-
-          echo ""
-          echo "##### 6 PermChangeInAcceptWindow: todos os usos #####"
-          grep -rn "kOptionEnablePermChangeInAcceptWindow\|enable-perm-change-in-accept-window" \
-            src/ libs/ flutter/ 2>/dev/null
-
-          echo ""
-          echo "##### 7 Dart: mecanismo de peer option #####"
-          grep -rn "mainSetPeerOption\|mainGetPeerOption\|setPeerOption\|getPeerOption" \
-            flutter/lib/ 2>/dev/null | head -50
-
-          echo ""
-          echo "##### 8 Rust: peer option #####"
-          grep -rn "peer_option\|PeerOption\|set_peer_option\|get_peer_option" \
-            libs/hbb_common/src/ src/ 2>/dev/null | head -50
-
-          echo ""
-          echo "##### 9 config.rs: get_or / get_option / set_option #####"
-          sed -n '1375,1450p' libs/hbb_common/src/config.rs 2>/dev/null
-
-          echo ""
-          echo "##### 10 config.rs: is_option_can_save e vizinhos #####"
-          sed -n '2880,2960p' libs/hbb_common/src/config.rs 2>/dev/null
-
-          echo ""
-          echo "##### 11 COMPARACAO: file-copy-paste (funciona em tempo real) #####"
-          grep -rn "enable-file-copy-paste\|OPTION_ENABLE_FILE_COPY_PASTE" src/ libs/ flutter/ 2>/dev/null
-
-          echo ""
-          echo "##### 12 toolbar.dart: botao de arquivos #####"
-          grep -n "FileTransfer\|file-transfer\|Files\|files" \
-            flutter/lib/common/widgets/toolbar.dart 2>/dev/null | head -40
-
-          echo ""
-          echo "##### 13 COMPARACAO: teclado/mouse (estado por sessao) #####"
-          grep -n "class KeyboardEnabledState" -A 30 flutter/lib/common/shared_state.dart 2>/dev/null
-          
-          echo ""
-          grep -n "fn permission" -A 25 src/server/connection.rs
-          grep -n "control_permissions" src/server/connection.rs | head -20
-          grep -n "cm_switch_permission" -A 30 src/ui_cm_interface.rs src/flutter_ffi.rs | head -80
-
-          echo ""
-          echo "##### 14 FIM #####"
-          
+      # =====================================================================
+      # DIAGNOSTICO COMPLETO - RustDesk customizado
+      # Roda apos o checkout, antes do build. Nao afeta a compilacao.
+      # Secoes: 1=config  2=hard  3=keys  4=permission-rust
+      #         5=cm-toggle  6=control-permissions  7=dart
+      #         8=comparacoes  9=outros  10=ambiente
+      # =====================================================================
       - name: Diagnostico completo
         shell: bash
         run: |
           set +e
-          set +o pipefail
-          F=libs/hbb_common/src/config.rs
-          echo "=== 1 HARD_SETTINGS: declaracao e escrita ==="
-          grep -rn "HARD_SETTINGS" libs src | head -30
-          grep -rn "hard_settings" libs src build.py | head -30
-          sed -n '3085,3130p' $F
-          sed -n '2690,2715p' src/common.rs
-          sed -n '235,255p' src/ui_interface.rs
-          echo "=== 2 helpers disable-* ==="
-          grep -rn "disable-settings\|disable-ab\|disable-tcp-listen" libs src | head -20
-          grep -n "is_some_hard_opton" -A 6 $F
-          echo "=== 3 Dart consome disable-settings (camelCase) ==="
-          grep -rn "isDisableSettings\|isDisableAb\|DisableSettings\|DisableAb" flutter/lib | head -20
-          echo "=== 4 conn-type e is_incoming_only ==="
-          sed -n '2890,2950p' $F
-          echo "=== 5 mecanismo de trava: is_option_can_save ==="
-          grep -n "fn is_option_can_save" -A 25 $F
-          echo "=== 6 set_option global (Config) ==="
-          grep -n "pub fn set_option" -A 30 $F
-          grep -rn "is_option_can_save" libs src | head -20
-          echo "=== 7 statics: declaracao ==="
-          grep -rn "OVERWRITE_SETTINGS\|BUILTIN_SETTINGS\|OVERWRITE_LOCAL_SETTINGS\|DEFAULT_LOCAL_SETTINGS" $F | head -40
-          echo "=== 8 lang: valor atual no patch ==="
-          grep -rn "\"lang\"" src libs flutter/lib | head -20
-          sed -n '60,72p' src/lang.rs
-          echo "=== 9 senha one-time ==="
-          sed -n '1,120p' libs/hbb_common/src/password_security.rs
-          grep -rn "password" src/server/connection.rs | head -40
-          echo "=== 10 update: chave e broadcast ==="
-          grep -rn "enable-check-update" src libs flutter/lib | head -20
-          grep -rni "check_update" src/flutter_ffi.rs | head -20
-          echo "=== 11 update: UI flutter ==="
-          grep -rni "checkupdate" flutter/lib --include=*.dart | head -30
-          grep -rni "new_version" flutter/lib --include=*.dart | head -20
-          echo "=== 12 isOptionFixed: definicao ==="
-          grep -rn "isOptionFixed" flutter/lib --include=*.dart | head -20
-          grep -rn "kOptionFixed" flutter/lib --include=*.dart | head -20
-          echo "=== 13 dart: incoming e settings ==="
-          grep -rn "isIncomingOnly\|isOutgoingOnly" flutter/lib --include=*.dart | head -20
-          grep -rn "kOptionHideServerSetting" flutter/lib --include=*.dart | head -20
-          echo "=== 14 dart: toggles de permissao ==="
-          grep -rn "enable-clipboard\|enable-keyboard\|kOptionEnable" flutter/lib --include=*.dart | head -30
-          grep -rni "keyboard" flutter/lib --include=*.dart | head -30
-          echo "=== FIM ==="
+          CFG=libs/hbb_common/src/config.rs
+          CONN=src/server/connection.rs
+          CM=src/ui_cm_interface.rs
+          FF=src/flutter_ffi.rs
 
-      - name: Diag janela de aceite
-        shell: bash
-        run: |
-          set +e
-          echo "=== A) contexto da opcao na janela de aceite ==="
-          sed -n '640,730p' flutter/lib/desktop/pages/server_page.dart
-          echo "=== B) como a janela grava opcoes ==="
-          grep -n "setOption\|mainSetOption\|setOptions\|toggleOption" flutter/lib/desktop/pages/server_page.dart | head -30
-          echo "=== C) quem consome a opcao ==="
-          grep -rn "kOptionEnablePermChangeInAcceptWindow" -B 5 -A 15 flutter/lib/desktop/pages/server_page.dart
-          echo "=== FIM ==="
+          echo "################ 1. CONFIG.RS: STATICS E MECANISMO ################"
+          echo "--- 1.1 declaracao dos statics ---"
+          grep -n "pub static ref \(OVERWRITE_SETTINGS\|DEFAULT_SETTINGS\|OVERWRITE_LOCAL_SETTINGS\|DEFAULT_LOCAL_SETTINGS\|BUILTIN_SETTINGS\|HARD_SETTINGS\|APP_NAME\)" -A 2 $CFG
+          echo "--- 1.2 get_or / get_option / set_option / purify ---"
+          grep -n "fn get_or" -A 14 $CFG
+          grep -n "pub fn get_options" -A 10 $CFG
+          grep -n "fn purify_options" -A 5 $CFG
+          grep -n "pub fn get_option\b" -A 12 $CFG
+          grep -n "pub fn set_option\b" -A 22 $CFG
+          echo "--- 1.3 is_option_can_save ---"
+          grep -n "fn is_option_can_save" -A 16 $CFG
+          echo "--- 1.4 option2bool ---"
+          grep -n "pub fn option2bool" -A 16 $CFG
+
+          echo ""
+          echo "################ 2. HARD_SETTINGS ################"
+          grep -n "HARD_SETTINGS" $CFG src/common.rs src/ui_interface.rs | head -30
+          echo "--- 2.1 is_some_hard_opton e helpers ---"
+          grep -n "fn is_some_hard_opton" -A 8 $CFG
+          grep -n "pub fn is_disable_\|pub fn is_incoming_only\|pub fn is_outgoing_only" -A 5 $CFG
+          echo "--- 2.2 get_hard_option ---"
+          grep -n "fn get_hard_option" -A 10 $CFG src/common.rs src/ui_interface.rs
+          echo "--- 2.3 como HARD_SETTINGS e escrito de fora ---"
+          grep -n "HARD_SETTINGS" -B 3 -A 3 src/common.rs src/ui_interface.rs
+
+          echo ""
+          echo "################ 3. KEYS E VARREDURA DE STRINGS ################"
+          echo "--- 3.1 constantes de permissao ---"
+          grep -n "OPTION_ENABLE_" libs/base/src/config/keys.rs
+          echo "--- 3.2 varredura total do repo ---"
+          grep -rn --binary-files=without-match "enable-file-transfer" . \
+            --exclude-dir=target --exclude-dir=.git --exclude-dir=build \
+            --exclude-dir=flutter/build 2>/dev/null
+          echo "--- 3.3 uso da constante OPTION_ENABLE_FILE_TRANSFER ---"
+          grep -rn "OPTION_ENABLE_FILE_TRANSFER" src/ libs/
+
+          echo ""
+          echo "################ 4. RUST: ONDE A PERMISSAO E APLICADA ################"
+          echo "--- 4.1 permission() COMPLETO (com fall-through) ---"
+          grep -n "fn permission" -A 60 $CONN
+          echo "--- 4.2 onde o Client e montado ---"
+          grep -n "Self::permission(" $CONN
+          echo "--- 4.3 contexto do Client {} ---"
+          grep -n "keyboard: Self::permission" -B 20 -A 20 $CONN
+          echo "--- 4.4 todos os usos de Self::permission ---"
+          grep -n "Self::permission(" -B 3 -A 3 $CONN
+          echo "--- 4.5 leituras de Config em connection.rs ---"
+          grep -n "Config::get_option\|Config::get_bool_option\|get_local_option" $CONN | head -60
+
+          echo ""
+          echo "################ 5. CM: O QUE O TOGGLE DA JANELA DE ACEITE ALTERA ################"
+          echo "--- 5.1 flutter_ffi: cm_switch_permission ---"
+          grep -n "cm_switch_permission" -A 6 $FF
+          echo "--- 5.2 ui_cm_interface: switch_permission COMPLETO ---"
+          grep -n "fn switch_permission" -A 80 $CM
+          echo "--- 5.3 is_permission_enabled_locally ---"
+          grep -n "fn is_permission_enabled_locally" -A 45 $CM
+          echo "--- 5.4 onde FILE_TRANSFER aparece em ui_cm_interface ---"
+          grep -n "OPTION_ENABLE_FILE_TRANSFER" -B 15 -A 15 $CM
+          echo "--- 5.5 demais funcoes de permissao em ui_cm_interface ---"
+          grep -n "^pub fn \|fn .*permission" $CM | head -40
+          echo "--- 5.6 flutter_ffi: contexto das linhas de FILE_TRANSFER ---"
+          grep -n "OPTION_ENABLE_FILE_TRANSFER" -B 20 -A 20 $FF
+
+          echo ""
+          echo "################ 6. CONTROL_PERMISSIONS: DE ONDE VEM ################"
+          echo "--- 6.1 todos os usos ---"
+          grep -rn "ControlPermissions" src/ libs/ | head -50
+          echo "--- 6.2 get_control_permission ---"
+          grep -rn "fn get_control_permission" -A 30 src/ libs/
+          echo "--- 6.3 raii ControlPermissionsID ---"
+          grep -rn "ControlPermissionsID" -A 35 src/ libs/ | head -80
+          echo "--- 6.4 struct do Client e atributo control_permissions ---"
+          grep -n "control_permissions" $CONN | head -30
+          grep -n "control_permissions: Option" -B 10 -A 10 $CONN
+          echo "--- 6.5 como e recebido (handshake/rendezvous) ---"
+          grep -n "control_permissions" -B 8 -A 8 $CONN | head -120
+          echo "--- 6.6 protobuf ---"
+          find . -name "*.proto" -not -path "./target/*"
+          grep -rn "ControlPermissions" --include=*.proto . 2>/dev/null | head -20
+          grep -rn "control_permissions" --include=*.rs libs/hbb_common/src/ | head -30
+
+          echo ""
+          echo "################ 7. DART ################"
+          echo "--- 7.1 janelas de permissao (desktop) ---"
+          grep -rn "cmSwitchPermission\|canModifyPermission" -B 6 -A 12 flutter/lib/ | head -80
+          echo "--- 7.2 server_page.dart: area dos checkboxes ---"
+          grep -n "GridView.count" -A 130 flutter/lib/desktop/pages/server_page.dart
+          echo "--- 7.3 server_page.dart: canModifyPermission ---"
+          grep -n "canModifyPermission" -B 8 -A 4 flutter/lib/desktop/pages/server_page.dart
+          echo "--- 7.4 buildPermissionIcon (definicao) ---"
+          grep -rn "buildPermissionIcon" -A 40 flutter/lib/ | head -70
+          echo "--- 7.5 server_model.dart: toggle e leitura ---"
+          grep -n "kOptionEnableFileTransfer\|toggleFile\|_fileOk" -B 6 -A 14 flutter/lib/models/server_model.dart
+          echo "--- 7.6 perm-change-in-accept-window (todos os usos) ---"
+          grep -rn "kOptionEnablePermChangeInAcceptWindow\|enable-perm-change-in-accept-window" src/ libs/ flutter/
+          echo "--- 7.7 peer option (mecanismo por sessao) ---"
+          grep -rn "mainSetPeerOption\|mainGetPeerOption" flutter/lib/ | head -40
+          echo "--- 7.8 origem do valor client.file ---"
+          grep -rn "\.file\b\|file:" flutter/lib/models/*.dart | head -30
+          grep -rn "class Client\b" -A 45 flutter/lib/models/ | head -70
+          echo "--- 7.9 disable-* helpers no Dart ---"
+          grep -rn "isDisableSettings\|isDisableAb\|isDisableAccount\|isDisableInstallation" flutter/lib/ | head -30
+          echo "--- 7.10 isOptionFixed / kOptionFixed ---"
+          grep -rn "isOptionFixed\|kOptionFixed" flutter/lib/ | head -30
+          echo "--- 7.11 consts de permissao ---"
+          grep -n "kOptionEnable" flutter/lib/consts.dart
+
+          echo ""
+          echo "################ 8. COMPARACOES (o que funciona x o que nao) ################"
+          echo "--- 8.1 file-copy-paste: toggle em runtime ---"
+          grep -rn "enable-file-copy-paste\|OPTION_ENABLE_FILE_COPY_PASTE" src/ libs/ flutter/
+          echo "--- 8.2 client.rs: get_toggle_option e switch ---"
+          grep -n "fn get_toggle_option" -A 20 src/client.rs
+          grep -n "OPTION_ENABLE_FILE_COPY_PASTE" -B 8 -A 12 src/client.rs
+          echo "--- 8.3 flutter_ffi: toggle option ---"
+          grep -n "OPTION_ENABLE_FILE_COPY_PASTE" -B 15 -A 15 $FF
+          echo "--- 8.4 keyboard: estado de sessao ---"
+          grep -n "class KeyboardEnabledState" -A 25 flutter/lib/common/shared_state.dart
+          grep -rn "KeyboardEnabledState" flutter/lib/ | head -20
+          echo "--- 8.5 keyboard no Rust ---"
+          grep -rn "OPTION_ENABLE_KEYBOARD" src/ libs/ | head -20
+
+          echo ""
+          echo "################ 9. OUTROS PATCHES ################"
+          echo "--- 9.1 lang ---"
+          grep -rn "\"lang\"" src/ libs/ flutter/lib/ | head -20
+          grep -n "OPTION_LANGUAGE" -A 3 libs/hbb_common/src/config.rs
+          grep -n "pt-br" -B 3 -A 3 src/lang.rs
+          echo "--- 9.2 check-update ---"
+          grep -rn "enable-check-update\|OPTION_ENABLE_CHECK_UPDATE" src/ libs/ flutter/lib/ | head -20
+          grep -n "void checkUpdate" -A 25 flutter/lib/common.dart
+          grep -n "checkUpdate()" flutter/lib/main.dart
+          echo "--- 9.3 senha one-time ---"
+          grep -n "fn update_temporary_password" -A 8 libs/hbb_common/src/password_security.rs
+          grep -n "TEMPORARY_PASSWORD" -B 3 -A 6 libs/hbb_common/src/password_security.rs
+          echo "--- 9.4 hide-server-settings ---"
+          grep -rn "kOptionHideServerSetting\|hide-server-settings" flutter/lib/ src/ libs/ | head -20
+          echo "--- 9.5 resizable ---"
+          grep -n "setResizable" flutter/lib/main.dart flutter/lib/desktop/pages/desktop_tab_page.dart
+
+          echo ""
+          echo "################ 10. AMBIENTE ################"
+          rustc --version 2>/dev/null; cargo --version 2>/dev/null
+          git rev-parse --short HEAD 2>/dev/null
+          git status --porcelain 2>/dev/null | head -20
+          ls -la custom/ 2>/dev/null
+
+          echo ""
+          echo "################ FIM ################"
 
       - name: Aplicar customizacao
         shell: bash
