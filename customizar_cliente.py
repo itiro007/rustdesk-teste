@@ -379,10 +379,10 @@ def patch_file_login_debug():
     block = (ind + "let file_allowed = self.file\n"
              + ind + "    || Self::permission(\n"
              + ind + "        keys::OPTION_ENABLE_FILE_TRANSFER,\n"
-             + ind + "        &self.control_permissions)\n"
+             + ind + "        &self.control_permissions);\n"    
              + ind + "log::info!(\"file-transfer login: self.file={} allowed={}\",\n"
              + ind + "           self.file, file_allowed);\n"
-             + ind + "if !file_allowed")
+             + ind + "if !file_allowed")  
     src = src[:m.start()] + block + src[m.end():]
     _write(CONN, src)
     print("  debug file aplicado em", CONN)
