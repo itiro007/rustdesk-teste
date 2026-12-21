@@ -194,6 +194,8 @@ jobs:
           grep -n "fn switch_permission" -A 80 $CM
           echo "--- 5.3 is_permission_enabled_locally ---"
           grep -n "fn is_permission_enabled_locally" -A 45 $CM
+          grep -n "fn is_permission_enabled_locally" -B 5 -A 15 src/server/connection.rs
+          grep -n "Data::SwitchPermission" -A 35 src/server/connection.rs
           echo "--- 5.4 onde FILE_TRANSFER aparece em ui_cm_interface ---"
           grep -n "OPTION_ENABLE_FILE_TRANSFER" -B 15 -A 15 $CM
           echo "--- 5.5 demais funcoes de permissao em ui_cm_interface ---"
