@@ -48,6 +48,7 @@ SERVER_PAGE = "flutter/lib/desktop/pages/server_page.dart"
 # que o workflow verifique, por busca literal, que cada patch entrou.
 PATCH_MARKER = "PATCH-CUSTOM:file-login"
 PATCH_MARKER_LOCK = "PATCH-CUSTOM:locked-permission"
+PATCH_MARKER_PERM = "PATCH-CUSTOM:permission-override"
 
 # ------------------------------------------------- politicas de permissao
 #
@@ -84,9 +85,10 @@ DEFAULTS = {
 #     "enable-terminal": "N",
 # }
 
+# Injetado em src/common.rs: mapa de decisoes de runtime + helper de trava.
 HELPER_RUST = (
     '/// Nome usado na UI (cmSwitchPermission) -> chave de configuracao.\n'
-    'fn runtime_permission_key(name: &str) -> Option<&\'static str> {\n'
+    'pub fn runtime_permission_key(name: &str) -> Option<&\'static str> {\n'
     '    Some(match name {\n'
     '        "keyboard"     => "enable-keyboard",\n'
     '        "clipboard"    => "enable-clipboard",\n'
@@ -108,19 +110,24 @@ HELPER_RUST = (
     '    }\n'
     '}\n'
     '\n'
-    '\n'
-    '/// Chaves decididas em runtime (janela de aceite). O handler\n'
-    '/// SwitchPermission grava aqui; Connection::permission() consulta antes\n'
-    '/// de Config/ControlPermissions. Sobrevive a reconexoes, morre com o app.\n'
+    '/// Chaves de permissao decididas em runtime (janela de aceite).\n'
+    '/// O handler SwitchPermission grava aqui; Connection::permission() consulta\n'
+    '/// antes de Config/ControlPermissions. Sobrevive a reconexoes da sessao e\n'
+    '/// e descartado quando o processo encerra.\n'
     'pub static RUNTIME_PERMISSIONS:\n'
     '    std::sync::RwLock<std::collections::HashMap<String, bool>> =\n'
     '    std::sync::RwLock::new(std::collections::HashMap::new());\n'
     '\n'
+    '/// Grava a decisao de runtime. Chaves travadas pelo perfil sao ignoradas.\n'
     'pub fn set_runtime_permission(key: &str, enabled: bool) {\n'
     '    if config::OVERWRITE_SETTINGS.read().unwrap().contains_key(key) {\n'
+    '        log::info!("locked permission ignored: {}", key);\n'
     '        return;\n'
     '    }\n'
-    '    RUNTIME_PERMISSIONS.write().unwrap().insert(key.to_string(), enabled);\n'
+    '    RUNTIME_PERMISSIONS\n'
+    '        .write()\n'
+    '        .unwrap()\n'
+    '        .insert(key.to_string(), enabled);\n'
     '    log::info!("runtime permission {} = {}", key, enabled);\n'
     '}\n'
     '\n'
@@ -148,9 +155,9 @@ local = {
 
 builtin = {
     "hide-server-settings": "Y",
-    # ---- CASO QUEIRA TRAVAR AS OPÇÕES DE PERMISSÕES CLICADAS PELO CLIENTE DURANTE A CONEXÃO ----
+    # ---- CASO QUEIRA TRAVAR AS OPCOES DE PERMISSOES CLICADAS PELO CLIENTE ----
     # "enable-perm-change-in-accept-window": "N",
-    # --------------------------------------------------------------------------------------------
+    # ------------------------------------------------------------------------
 }
 
 if profile == "client-incoming":
@@ -204,6 +211,61 @@ def _write(path, src):
         fh.write(src)
 
 
+def _brace_delta(src):
+    """Best-effort: profundidade de chaves, ignorando strings/comentarios.
+
+    Serve como rede de seguranca: se um patch desequilibrar as chaves, o job
+    falha aqui com mensagem clara em vez de um erro críptico do rustc.
+    """
+    depth = 0
+    i, n = 0, len(src)
+    line_c = block_c = False
+    while i < n:
+        c = src[i]
+        nxt = src[i + 1] if i + 1 < n else ""
+        if line_c:
+            if c == "\n":
+                line_c = False
+        elif block_c:
+            if c == "*" and nxt == "/":
+                block_c = False
+                i += 1
+        elif c == "'" and re.match(r"'[A-Za-z_]\w*(?!')", src[i:]):
+            i += 1          # lifetime ('static, 'a), nao e char literal
+            continue
+        elif c == '"' or c == "'":
+            q = c
+            i += 1
+            while i < n:
+                if src[i] == "\\":
+                    i += 2
+                    continue
+                if src[i] == q:
+                    break
+                i += 1
+        elif c == "/" and nxt == "/":
+            line_c = True
+            i += 1
+        elif c == "/" and nxt == "*":
+            block_c = True
+            i += 1
+        elif c == "{":
+            depth += 1
+        elif c == "}":
+            depth -= 1
+        i += 1
+    return depth
+
+
+def _write_rs(path, src):
+    """Grava um .rs somente se as chaves estiverem balanceadas."""
+    delta = _brace_delta(src)
+    if delta != 0:
+        sys.exit("::error::%s ficou com %d chave(s) nao fechada apos o patch\n"
+                 "Nenhuma alteracao foi escrita." % (path, delta))
+    _write(path, src)
+
+
 def rust_initializer(name, data):
     body = "".join(
         '        m.insert("%s".to_string(), "%s".to_string());\n' % (rstr(k), rstr(v))
@@ -231,7 +293,10 @@ def rewrite(path, patterns, required=False):
             sys.exit("::error::nada substituido em %s" % path)
         print("AVISO: nada substituido em %s" % path)
         return 0
-    _write(path, src)
+    if path.endswith(".rs"):
+        _write_rs(path, src)
+    else:
+        _write(path, src)
     print("  %d substituicoes em %s" % (total, path))
     return total
 
@@ -257,7 +322,7 @@ def patch_statics(path):
                      % (name, path, "\n".join(ctx)))
         src = pattern.sub(rust_initializer(name, DATA[key]), src, count=1)
         print("  static %-26s -> %d chaves" % (name, len(DATA[key])))
-    _write(path, src)
+    _write_rs(path, src)
     print("statics aplicados em", path)
 
 
@@ -279,7 +344,7 @@ def patch_password(path):
         "pub fn update_temporary_password() {\n"
         "    // no-op: a senha permanece a mesma enquanto o app esta aberto\n"
         "}", src, count=1)
-    _write(path, src)
+    _write_rs(path, src)
     print("senha estabilizada em", path)
 
 
@@ -311,21 +376,28 @@ def patch_resizable():
 #
 # Arquitetura confirmada no codigo (RustDesk 1.5.3):
 #
-#   Connection::new decide os 8 campos via Self::permission() ->
-#   is_permission_enabled_locally() -> Config::get_option(). OVERWRITE_SETTINGS
-#   e DEFAULT_SETTINGS ja garantem o valor inicial correto.
+#   1) Connection::new decide os 8 campos via Self::permission() ->
+#      is_permission_enabled_locally() -> Config::get_option().
+#      OVERWRITE_SETTINGS e DEFAULT_SETTINGS garantem o valor inicial.
 #
-#   O botao manda Data::SwitchPermission para o handler, que tem branch para os
-#   8 nomes e faz `conn.<campo> = enabled`. NAO passa pelo Config. Por isso o
-#   LOCKED precisa de recusa explicita no handler.
+#   2) O botao manda Data::SwitchPermission para o handler, que faz
+#      `conn.<campo> = enabled`. NAO passa pelo Config.
 #
-#   Excecao: file-transfer. A decisao e RE-LIDA no login via Self::permission(),
-#   descartando o conn.file definido pelo botao. Por isso do `self.file ||`.
+#   3) PROBLEMA: se a sessao cai e o controlador reconecta, nasce um NOVO
+#      Connection com o campo de volta ao padrao. O log mostrava exatamente:
+#
+#        #635  Change permission file -> true            <- clique ok
+#        (queda de rede)
+#        #636  file-transfer login: self.file=false allowed=false   <- negado
+#
+#   4) SOLUCAO: o handler grava a decisao em RUNTIME_PERMISSIONS (common.rs) e
+#      o wrapper de Connection::permission() consulta esse mapa ANTES de
+#      Config/ControlPermissions. A decisao passa a valer para todas as
+#      reconexoes da mesma execucao do app.
 
 
 def patch_locked_permissions():
-    """Recusa no Rust qualquer mudanca em permissao travada pelo perfil."""
-    # --- helper em common.rs ---
+    """Guard em SwitchPermission: trava o que o perfil bloqueou, persiste o resto."""
     src = _read(COMMON)
     if "is_locked_runtime_permission" in src:
         print("  lock rust: helper ja aplicado, pulando")
@@ -334,10 +406,9 @@ def patch_locked_permissions():
         if not m:
             _fail_context(COMMON, "get_control_permission", "get_control_permission")
         src = src[:m.start()] + HELPER_RUST + src[m.start():]
-        _write(COMMON, src)
+        _write_rs(COMMON, src)
         print("  lock rust: helper aplicado em", COMMON)
 
-    # --- guard no handler SwitchPermission ---
     s = _read(CONN)
     if PATCH_MARKER_LOCK in s:
         print("  lock rust: handler ja aplicado, pulando")
@@ -355,9 +426,53 @@ def patch_locked_permissions():
              + ind + '    }\n'
              + ind + '    crate::common::set_runtime_permission(k, enabled);\n'
              + ind + '}\n')
-    s = s[:m.end()] + guard + s[m.end():]
-    _write(CONN, s)
+    _write_rs(CONN, s[:m.end()] + guard + s[m.end():])
     print("  lock rust: handler aplicado em", CONN)
+
+
+def patch_permission_override():
+    """Wrapper em Connection::permission(): runtime > Config/ControlPermissions.
+
+    NAO insere nada dentro do corpo original. A funcao real e renomeada para
+    permission_base() e um wrapper com o mesmo nome/assinatura e declarado
+    antes dela. Impossivel desequilibrar chaves dessa forma.
+    """
+    s = _read(CONN)
+    if PATCH_MARKER_PERM in s:
+        print("  permission override: ja aplicado, pulando")
+        return
+    pat = re.compile(
+        r"^([ \t]*)(pub(?:\([^)]*\))?\s+)?fn permission\(([^)]*)\)"
+        r"\s*(->\s*[^{]+?)?\s*\{", re.M)
+    m = pat.search(s)
+    if not m:
+        ctx = [ln for ln in s.splitlines() if "fn permission" in ln][:6]
+        sys.exit("::error::fn permission nao encontrada em %s\nOcorrencias:\n%s"
+                 % (CONN, "\n".join(ctx)))
+
+    indent = m.group(1)
+    vis = m.group(2) or ""
+    params = m.group(3).strip()
+    ret = (m.group(4) or "-> bool").strip()
+
+    pm = re.match(r"(\w+)\s*:", params)
+    if not pm:
+        sys.exit("::error::nao identifiquei o 1o parametro de fn permission: %r" % params)
+    arg = pm.group(1)
+
+    wrapper = (
+        indent + vis + "fn permission(" + params + ")\n"
+        + indent + "    " + ret + " {\n"
+        + indent + "    // " + PATCH_MARKER_PERM + "\n"
+        + indent + "    if let Some(v) = crate::common::get_runtime_permission(" + arg + ") {\n"
+        + indent + "        return v;\n"
+        + indent + "    }\n"
+        + indent + "    permission_base(" + params + ")\n"
+        + indent + "}\n"
+    )
+    head = s[m.start():m.end()].replace("fn permission(", "fn permission_base(", 1)
+    _write_rs(CONN, s[:m.start()] + wrapper + head + s[m.end():])
+    print("  permission override aplicado em", CONN)
 
 
 def patch_file_login():
@@ -376,39 +491,8 @@ def patch_file_login():
            + ind + "// " + PATCH_MARKER + "\n"
            + ind + "if !(self.file || %s)" % m.group(2)
            + src[m.end():])
-    _write(CONN, src)
+    _write_rs(CONN, src)
     print("  file login aplicado em", CONN)
-
-
-def patch_file_login_debug():
-    """TEMPORARIO: loga o estado real na checagem de file-transfer.
-
-    ATENCAO: o match consome o `)` final de `if !(...)`, mas o ` {` que abre o
-    bloco NAO faz parte do match. Por isso o bloco substituto termina em
-    `if !file_allowed` SEM chave -- a chave original vem logo depois.
-    """
-    src = _read(CONN)
-    if "file-transfer login:" in src:
-        print("  debug file: ja aplicado, pulando")
-        return
-    pat = re.compile(r"([ \t]*)if !\(self\.file \|\| Self::permission\(\s*"
-                     r"keys::OPTION_ENABLE_FILE_TRANSFER,\s*"
-                     r"&self\.control_permissions,\s*\)\)")
-    m = pat.search(src)
-    if not m:
-        sys.exit("::error::checagem patchada de file-transfer nao encontrada em %s\n"
-                 "Rode patch_file_login() antes." % CONN)
-    ind = m.group(1)
-    block = (ind + "let file_allowed = self.file\n"
-             + ind + "    || Self::permission(\n"
-             + ind + "        keys::OPTION_ENABLE_FILE_TRANSFER,\n"
-             + ind + "        &self.control_permissions);\n"    
-             + ind + "log::info!(\"file-transfer login: self.file={} allowed={}\",\n"
-             + ind + "           self.file, file_allowed);\n"
-             + ind + "if !file_allowed")  
-    src = src[:m.start()] + block + src[m.end():]
-    _write(CONN, src)
-    print("  debug file aplicado em", CONN)
 
 
 def patch_dart_lock():
@@ -559,24 +643,6 @@ def patch_android():
     except ImportError:
         print("AVISO: Pillow indisponivel, icone android nao gerado")
 
-def patch_permission_override():
-    """permission() respeita o que foi decidido na janela de aceite."""
-    s = _read(CONN)
-    if "PATCH-CUSTOM:permission-override" in s:
-        print("  permission override: ja aplicado, pulando")
-        return
-    m = re.search(r"^([ \t]*(?:pub )?fn permission\b[^{]*\{)", s, re.M)
-    if not m:
-        _fail_context(CONN, "fn permission", "fn permission")
-    ind = m.group(1).rstrip()
-    block = (m.group(1)
-             + "\n" + ind + "    // " + "PATCH-CUSTOM:permission-override" + "\n"
-             + ind + "    if let Some(v) = crate::common::get_runtime_permission(key) {\n"
-             + ind + "        return v;\n"
-             + ind + "    }")
-    _write(CONN, s[:m.start()] + block + s[m.end():])
-    print("  permission override aplicado em", CONN)
-
 
 # -------------------------------------------------------------------- main
 
@@ -586,10 +652,9 @@ patch_app_name()
 patch_password(PWD)
 patch_check_update(DART)
 patch_resizable()
-patch_locked_permissions()
-patch_permission_override()
+patch_locked_permissions()      # helper common.rs + guard/persistencia no handler
+patch_permission_override()     # wrapper de fn permission (runtime > config)
 patch_file_login()
-patch_file_login_debug()   # temporario; remover depois do teste
 patch_icons()
 patch_display_name()
 patch_desktop_files()
