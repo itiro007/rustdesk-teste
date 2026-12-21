@@ -426,10 +426,9 @@ def patch_display_name():
             fh.write(text)
         print("  nome ->", target)
 
-
 def patch_desktop_files():
     files = [p for p in glob.glob("**/*.desktop", recursive=True)
-             if not p.startswith("target/") and not p.startswith("./target/")]
+             if not p.startswith(("target/", "./target/", "build/", "./build/"))]
     for target in files:
         with open(target, encoding="utf-8") as fh:
             lines = fh.read().splitlines(keepends=True)
@@ -442,7 +441,7 @@ def patch_desktop_files():
                     lines[i] = "%s=%s\n" % (key, COMPANY)
                     changed = True
         if changed:
-            with open(target, encoding="utf-8") as fh:
+            with open(target, "w", encoding="utf-8") as fh:   # <-- "w"
                 fh.write("".join(lines))
             print("  desktop ->", target)
 
