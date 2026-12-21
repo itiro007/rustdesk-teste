@@ -467,6 +467,30 @@ def patch_android():
     except ImportError:
         print("AVISO: Pillow indisponivel, icone android nao gerado")
 
+def patch_file_login_debug():
+    """Loga o estado real na checagem de file-transfer (diagnostico)."""
+    src = _read(CONN)
+    if "file-transfer login:" in src:
+        print("  debug file: ja aplicado, pulando")
+        return
+    pat = re.compile(r"([ \t]*)if !\(self\.file \|\| Self::permission\(\s*"
+                     r"keys::OPTION_ENABLE_FILE_TRANSFER,\s*"
+                     r"&self\.control_permissions,\s*\)\)")
+    if not pat.search(src):
+        sys.exit("::error::checagem patchada de file-transfer nao encontrada em %s\n"
+                 "Rode patch_file_login() antes." % CONN)
+    ind = pat.search(src).group(1)
+    src = pat.sub(lambda g:
+        "%slet file_allowed = self.file\n"
+        "%s    || Self::permission(\n"
+        "%s        keys::OPTION_ENABLE_FILE_TRANSFER,\n"
+        "%s        &self.control_permissions);\n"
+        "%slog::info!(\"file-transfer login: self.file={} allowed={}\",\n"
+        "%s           self.file, file_allowed);\n"
+        "%sif !file_allowed {" % ((ind,) * 6),
+        src, count=1)
+    _write(CONN, src)
+    print("  debug file aplicado em", CONN)
 
 # -------------------------------------------------------------------- main
 
@@ -478,6 +502,7 @@ patch_check_update(DART)
 patch_resizable()
 patch_locked_permissions()
 patch_file_login()
+patch_file_login_debug()
 patch_icons()
 patch_display_name()
 patch_desktop_files()
