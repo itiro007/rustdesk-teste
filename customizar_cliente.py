@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Customizacao do cliente RustDesk para builds de suporte tecnico.
+"""Customizacao do cliente RustDesk 1.5.3 para builds de suporte tecnico.
 
 Uso:
-    python3 custom_patch.py <perfil> <nome> <servidor> <chave_publica>
+    python3 customizar_cliente.py <perfil> <nome> <servidor> <chave_publica>
 
 perfis:
     client-incoming   maquina que RECEBE acesso (so entrada)
@@ -28,29 +28,30 @@ if profile not in ("client-incoming", "admin-outgoing"):
     sys.exit("::error::perfil invalido: %r" % profile)
 if not company:
     sys.exit("::error::nome do programa vazio")
-if '"' in company or "\\" in company:
-    sys.exit("::error::nome do programa nao pode conter aspas ou barras invertidas")
 if any(c in company for c in '"\\='):
     sys.exit("::error::nome do programa contem caractere invalido")
 
 COMPANY = company
 
+# -------------------------------------------------------------------- paths
+
 CFG = "libs/hbb_common/src/config.rs"
 PWD = "libs/hbb_common/src/password_security.rs"
+COMMON = "src/common.rs"
+CONN = "src/server/connection.rs"
 DART = "flutter/lib/common.dart"
 MAIN = "flutter/lib/main.dart"
 TAB_PAGE = "flutter/lib/desktop/pages/desktop_tab_page.dart"
+SERVER_PAGE = "flutter/lib/desktop/pages/server_page.dart"
 
+# ------------------------------------------------- politicas de permissao
+#
+# Só importa o que tem botao na janela de aceite (server_page.dart, GridView).
+# Os 8 botoes sao: keyboard, clipboard, audio, file, restart, recording,
+# block_input, privacy_mode.
 
-def rstr(value):
-    """Escapa um valor para literal de string Rust."""
-    return value.replace("\\", "\\\\").replace('"', '\\"')
-
-
-# ------------------------------------------------------------------ conteudo
-
-# Travadas sempre ligadas: o suporte precisa funcionar sem dependencia
-# de acao do cliente. Risco considerado baixo.
+# Nascem LIGADOS e o botao fica travado: o suporte precisa funcionar sem
+# dependencia de acao do cliente.
 LOCKED = {
     "enable-keyboard": "Y",
     "enable-audio": "Y",
@@ -58,17 +59,27 @@ LOCKED = {
     "enable-remote-restart": "Y",
 }
 
-# Desligadas por padrao: o tecnico pede e o cliente habilita na
-# janela de aceite quando a demanda exigir.
-DEFAULT_OFF = {
+# Botoes travados na interface (mesma ideia de LOCKED, em nome de UI).
+LOCKED_UI = ["keyboard", "clipboard", "audio", "restart"]
+
+# Nasce DESLIGADO e o botao fica livre: o tecnico pede e o cliente liga.
+DEFAULTS = {
     "enable-file-transfer": "N",
-    "enable-file-copy-paste": "N",
-    "enable-camera": "N",
-    "enable-remote-printer": "N",
-    "enable-tunnel": "N",
-    "enable-terminal": "N",
+    "enable-record-session": "N",
+    "enable-block-input": "N",
+    "enable-privacy-mode": "N",
 }
 
+# ---- NAO controlam nenhum botao, mas as opcoes ficam AUSENTES e portanto
+# ---- ligadas (option2bool treats "" as true). Descomente se quiser o
+# ---- comportamento restrito para camera / terminal / tunnel / impressora.
+# EXTRA_DEFAULT_OFF = {
+#     "enable-file-copy-paste": "N",
+#     "enable-camera": "N",
+#     "enable-remote-printer": "N",
+#     "enable-tunnel": "N",
+#     "enable-terminal": "N",
+# }
 
 # Chaves em OVERWRITE_SETTINGS ficam imunes a alteracao:
 # is_option_can_save() retorna false e set_option() recusa gravar.
@@ -94,7 +105,7 @@ builtin = {
 }
 
 if profile == "client-incoming":
-    overwrite.update(LOCKED) 
+    overwrite.update(LOCKED)
     overwrite["access-mode"] = "incoming"
     overwrite["approve-mode"] = "password"
     hard = {
@@ -114,19 +125,34 @@ else:
 
 NAMES = {
     "overwrite": "OVERWRITE_SETTINGS",
-    "defaults":  "DEFAULT_SETTINGS", 
+    "defaults": "DEFAULT_SETTINGS",
     "local": "OVERWRITE_LOCAL_SETTINGS",
     "builtin": "BUILTIN_SETTINGS",
     "hard": "HARD_SETTINGS",
 }
- 
+
 DATA = {
     "overwrite": overwrite,
-    "defaults":  DEFAULT_OFF,
+    "defaults": DEFAULTS,
     "local": local,
     "builtin": builtin,
-    "hard": hard, 
+    "hard": hard,
 }
+
+
+def rstr(value):
+    """Escapa um valor para literal de string Rust."""
+    return value.replace("\\", "\\\\").replace('"', '\\"')
+
+
+def _read(path):
+    with open(path, encoding="utf-8") as fh:
+        return fh.read()
+
+
+def _write(path, src):
+    with open(path, "w", encoding="utf-8") as fh:
+        fh.write(src)
 
 
 def rust_initializer(name, data):
@@ -146,8 +172,7 @@ def rewrite(path, patterns, required=False):
     if not os.path.isfile(path):
         print("AVISO: %s nao encontrado, pulando" % path)
         return 0
-    with open(path, encoding="utf-8") as fh:
-        src = fh.read()
+    src = _read(path)
     total = 0
     for pattern, replacement in patterns:
         src, count = re.subn(pattern, replacement, src)
@@ -157,8 +182,7 @@ def rewrite(path, patterns, required=False):
             sys.exit("::error::nada substituido em %s" % path)
         print("AVISO: nada substituido em %s" % path)
         return 0
-    with open(path, "w", encoding="utf-8") as fh:
-        fh.write(src)
+    _write(path, src)
     print("  %d substituicoes em %s" % (total, path))
     return total
 
@@ -179,8 +203,7 @@ def patch_statics(path):
                      % (name, path, "\n".join(ctx)))
         src = pattern.sub(rust_initializer(name, DATA[key]), src, count=1)
         print("  static %-26s -> %d chaves" % (name, len(DATA[key])))
-    with open(path, "w", encoding="utf-8") as fh:
-        fh.write(src)
+    _write(path, src)
     print("statics aplicados em", path)
 
 
@@ -194,8 +217,7 @@ def patch_app_name(path=CFG):
 
 def patch_password(path):
     """Mantem a senha one-time estavel durante todo o processo."""
-    with open(path, encoding="utf-8") as fh:
-        src = fh.read()
+    src = _read(path)
     pattern = re.compile(r"pub fn update_temporary_password\(\)\s*\{[^}]*\}")
     if not pattern.search(src):
         sys.exit("::error::update_temporary_password nao encontrado em %s" % path)
@@ -203,8 +225,7 @@ def patch_password(path):
         "pub fn update_temporary_password() {\n"
         "    // no-op: a senha permanece a mesma enquanto o app esta aberto\n"
         "}", src, count=1)
-    with open(path, "w", encoding="utf-8") as fh:
-        fh.write(src)
+    _write(path, src)
     print("senha estabilizada em", path)
 
 
@@ -224,6 +245,147 @@ def patch_resizable():
     rewrite(TAB_PAGE, [
         (r"setResizable\(\s*false\s*\)", "setResizable(true)"),
     ])
+
+
+# ------------------------------------------------- permissoes da janela de aceite
+#
+# Arquitetura confirmada no codigo (RustDesk 1.5.3):
+#
+#   Connection::new (connection.rs:600-608) decide os 8 campos a partir de
+#   Self::permission() -> is_permission_enabled_locally() -> Config::get_option().
+#   Aqui o OVERWRITE_SETTINGS/DEFAULT_SETTINGS ja fazem o trabalho: nascem
+#   ligados/desligados conforme a politica.
+#
+#   O botao da UI manda Data::SwitchPermission para o handler (connection.rs:811),
+#   que ja tem branch para os 8 nomes e faz `conn.<campo> = enabled`. NAO passa
+#   pelo Config. Por isso o LOCKED precisa de uma recusa explicita no handler.
+#
+#   Excecao: file-transfer. Alem do branch, a decisao e RE-LIDA no login
+#   (connection.rs:2992) via Self::permission(), o que descarta o conn.file
+#   definido pelo botao. Por isso precisa do `self.file ||`.
+
+
+def patch_locked_permissions():
+    """Recusa no Rust qualquer mudanca em permissao travada pelo perfil."""
+    src = _read(COMMON)
+    if "is_locked_runtime_permission" in src:
+        print("  lock rust: helper ja aplicado, pulando")
+    else:
+        m = re.search(r"^pub fn get_control_permission\(", src, re.M)
+        if not m:
+            sys.exit("::error::get_control_permission nao encontrado em %s" % COMMON)
+        src = (src[:m.start()] +
+               '/// Nome usado na UI (cmSwitchPermission) -> chave de configuracao.\n'
+               'fn runtime_permission_key(name: &str) -> Option<&\'static str> {\n'
+               '    Some(match name {\n'
+               '        "keyboard"     => "enable-keyboard",\n'
+               '        "clipboard"    => "enable-clipboard",\n'
+               '        "audio"        => "enable-audio",\n'
+               '        "restart"      => "enable-remote-restart",\n'
+               '        "file"         => "enable-file-transfer",\n'
+               '        "recording"    => "enable-record-session",\n'
+               '        "block_input"  => "enable-block-input",\n'
+               '        "privacy_mode" => "enable-privacy-mode",\n'
+               '        _ => return None,\n'
+               '    })\n'
+               '}\n'
+               '\n'
+               '/// true quando o perfil travou a permissao (chave em OVERWRITE_SETTINGS).\n'
+               'pub fn is_locked_runtime_permission(name: &str) -> bool {\n'
+               '    match runtime_permission_key(name) {\n'
+               '        Some(k) => config::OVERWRITE_SETTINGS.read().unwrap().contains_key(k),\n'
+               '        None => false,\n'
+               '    }\n'
+               '}\n'
+               '\n' + src[m.start():])
+        _write(COMMON, src)
+        print("  lock rust: helper aplicado em", COMMON)
+
+    s = _read(CONN)
+    if "is_locked_runtime_permission" in s:
+        print("  lock rust: handler ja aplicado, pulando")
+        return
+    pat = re.compile(
+        r"(ipc::Data::SwitchPermission\{name, enabled\} => \{\n"
+        r"(\s*)log::info!\(\"Change permission \{name\) -> \{enabled\}\", name\);\n)")
+    mm = pat.search(s)
+    if not mm:
+        sys.exit("::error::handler SwitchPermission nao encontrado em %s" % CONN)
+    ind = mm.group(2)
+    s = pat.sub(
+        lambda g: g.group(0)
+                  + ind + 'if crate::common::is_locked_runtime_permission(&name) {\n'
+                  + ind + '    log::info!("blocked change of locked permission: {}", name);\n'
+                  + ind + '    continue;\n'
+                  + ind + '}\n',
+        s, count=1)
+    _write(CONN, s)
+    print("  lock rust: handler aplicado em", CONN)
+
+
+def patch_file_login():
+    """O login de file-transfer respeita a decisao tomada na janela de aceite."""
+    src = _read(CONN)
+    if "self.file ||" in src:
+        print("  file login: ja aplicado, pulando")
+        return
+    pat = re.compile(r"if !(Self::permission\(\s*keys::OPTION_ENABLE_FILE_TRANSFER,\s*"
+                     r"&self\.control_permissions,\s*\))")
+    if not pat.search(src):
+        sys.exit("::error::checagem de file-transfer no login nao encontrada em %s" % CONN)
+    src = pat.sub(lambda m: "if !(self.file || %s)" % m.group(1), src, count=1)
+    _write(CONN, src)
+    print("  file login aplicado em", CONN)
+
+
+def patch_dart_lock():
+    """Desabilita o clique dos botoes travados pelo perfil."""
+    if not os.path.isfile(SERVER_PAGE):
+        print("AVISO: %s nao encontrado, pulando trava visual" % SERVER_PAGE)
+        return
+    src = _read(SERVER_PAGE)
+    if "canModifyNamed" in src:
+        print("  trava visual: ja aplicada, pulando")
+        return
+
+    m = re.search(r"^(\s*)final canModifyPermission =\n\s*bind\.mainGetBuildinOption.*?;\n",
+                  src, re.M | re.S)
+    if not m:
+        sys.exit("::error::canModifyPermission nao encontrado em %s" % SERVER_PAGE)
+    ind = m.group(1)
+    src = (src[:m.end()]
+           + ind + '// Botoes travados pelo perfil: o tecnico nao pode desligar.\n'
+           + ind + 'const lockedPermissions = <String>{'
+           + ', '.join("'%s'" % n for n in LOCKED_UI) + '};\n'
+           + ind + 'bool canModifyNamed(String name) =>\n'
+           + ind + '    canModifyPermission && !lockedPermissions.contains(name);\n'
+           + src[m.end():])
+
+    # Cada `canModify:` pertence ao icone cujo `name:` aparece pouco antes.
+    lines = src.splitlines(keepends=True)
+    todo = []
+    for i, ln in enumerate(lines):
+        if "canModify: canModifyPermission" not in ln:
+            continue
+        name = None
+        for j in range(i - 1, max(i - 20, -1), -1):   # so para tras
+            mm = re.search(r'name:\s*"(\w+)"', lines[j])
+            if mm:
+                name = mm.group(1)
+                break
+        if name is None:
+            sys.exit("::error::canModify na linha %d sem `name:` correspondente" % (i + 1))
+        todo.append((i, name))
+
+    if len(todo) != 10:
+        sys.exit("::error::esperados 10 botoes na janela de aceite, encontrados %d"
+                 % len(todo))
+
+    for i, name in todo:
+        lines[i] = lines[i].replace("canModify: canModifyPermission",
+                                    'canModify: canModifyNamed("%s")' % name)
+    _write(SERVER_PAGE, "".join(lines))
+    print("  trava visual -> %d botoes em %s" % (len(todo), SERVER_PAGE))
 
 
 def patch_icons():
@@ -266,7 +428,7 @@ def patch_display_name():
         print("  nome ->", target)
 
 
-def patch_desktop_files(): 
+def patch_desktop_files():
     files = [p for p in glob.glob("**/*.desktop", recursive=True)
              if not p.startswith("target/") and not p.startswith("./target/")]
     for target in files:
@@ -281,13 +443,13 @@ def patch_desktop_files():
                     lines[i] = "%s=%s\n" % (key, COMPANY)
                     changed = True
         if changed:
-            with open(target, "w", encoding="utf-8") as fh:
+            with open(target, encoding="utf-8") as fh:
                 fh.write("".join(lines))
             print("  desktop ->", target)
 
+
 def patch_android():
     """Nome do app e icone do launcher Android."""
-    # --- nome (strings.xml) ---
     for path in glob.glob("flutter/android/app/src/main/res/values*/strings.xml"):
         with open(path, encoding="utf-8") as fh:
             text = fh.read()
@@ -298,7 +460,6 @@ def patch_android():
                 fh.write(new)
             print("  android label ->", path)
 
-    # --- icone ---
     src_icon = "custom/icone.png"
     if not os.path.isfile(src_icon):
         return
@@ -310,7 +471,8 @@ def patch_android():
             base = "flutter/android/app/src/main/res/mipmap-%s" % folder
             if not os.path.isdir(base):
                 continue
-            for name in ("ic_launcher.png", "ic_launcher_round.png", "ic_launcher_foreground.png"):
+            for name in ("ic_launcher.png", "ic_launcher_round.png",
+                         "ic_launcher_foreground.png"):
                 target = os.path.join(base, name)
                 if os.path.isfile(target):
                     icon.resize((size, size), Image.LANCZOS).save(target)
@@ -321,16 +483,18 @@ def patch_android():
 
 # -------------------------------------------------------------------- main
 
-print("=== custom_patch: perfil %s ===" % profile)
+print("=== customizar_cliente: perfil %s ===" % profile)
 patch_statics(CFG)
 patch_app_name()
 patch_password(PWD)
 patch_check_update(DART)
 patch_resizable()
+patch_locked_permissions()
+patch_file_login()
 patch_icons()
 patch_display_name()
 patch_desktop_files()
 patch_android()
+if profile == "client-incoming":
+    patch_dart_lock()
 print("=== concluido ===")
-
-
