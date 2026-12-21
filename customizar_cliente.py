@@ -68,18 +68,7 @@ DEFAULTS = {
     "enable-record-session": "N",
     "enable-block-input": "N",
     "enable-privacy-mode": "N",
-}
-
-# ---- NAO controlam nenhum botao, mas as opcoes ficam AUSENTES e portanto
-# ---- ligadas (option2bool treats "" as true). Descomente se quiser o
-# ---- comportamento restrito para camera / terminal / tunnel / impressora.
-# EXTRA_DEFAULT_OFF = {
-#     "enable-file-copy-paste": "N",
-#     "enable-camera": "N",
-#     "enable-remote-printer": "N",
-#     "enable-tunnel": "N",
-#     "enable-terminal": "N",
-# }
+} 
 
 # Chaves em OVERWRITE_SETTINGS ficam imunes a alteracao:
 # is_option_can_save() retorna false e set_option() recusa gravar.
