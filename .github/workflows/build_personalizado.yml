@@ -288,21 +288,186 @@ jobs:
           rustc --version 2>/dev/null; cargo --version 2>/dev/null
           git rev-parse --short HEAD 2>/dev/null
           git status --porcelain 2>/dev/null | head -20
-          ls -la custom/ 2>/dev/null
-          echo ""
-          echo "################ 11. TAMANHO ################"
-          grep -rn "min-width\|min-height\|width:\|frame=" src/ui/index.html | head -30
-          grep -rn "set_size\|WindowAttr\|min_size\|Window::new\|\.width" src/ui_interface.rs src/ui_session_interface.rs | head -40
-          grep -rn "min-width\|min-height\|frame=\|width:" src/ui/index.html | head -40
-          grep -rn "set_size\|WindowAttr\|Window::\|min_width" src/ui_interface.rs | head -40
+          ls -la custom/ 2>/dev/null 
           
           echo ""
-          echo "################ 12. ICONE ################"
+          echo "################ 11. ICONE ################"
           grep -rn "icon.png\|hicolor\|Icon=\|\.desktop" build.py res/deb/ 2>/dev/null | head -40
           ls -R res/deb 2>/dev/null | head -40
           
           echo ""
           echo "################ FIM ################"
+
+      - name: Diagnostico permissao file-transfer
+        shell: bash
+        run: |
+          set +e
+          CONN=src/server/connection.rs
+          CM=src/ui_cm_interface.rs
+          COMMON=src/common.rs
+
+          echo "######## A1. TODOS OS USOS DE self.file / conn.file ########"
+          grep -n "self\.file\b\|conn\.file\b" $CONN
+          echo "--- contexto de cada occurrence (±8 linhas) ---"
+          grep -n "\.file\b" -B 8 -A 8 $CONN | head -200
+
+          echo ""
+          echo "######## A2. DECLARACAO DO CAMPO 'file' NA STRUCT ########"
+          grep -n "^\s*file:" -B 30 $CONN | head -60
+          echo "--- struct que contem o campo ---"
+          awk '/^\s*(pub )?struct (Connection|Client)\b/{f=NR} END{}' $CONN
+          grep -n "pub struct Connection\|pub struct Client\|^struct Connection\|^struct Client" $CONN
+
+          echo ""
+          echo "######## A3. BRANCH SwitchPermission COMPLETO (805-935) ########"
+          sed -n '805,935p' $CONN
+
+          echo ""
+          echo "######## A4. BRANCH FileTransfer NO LOGIN COMPLETO (2960,3060) ########"
+          sed -n '2960,3060p' $CONN
+
+          echo ""
+          echo "######## A5. ASSINATURA DE handle_login_request (e afins) ########"
+          grep -n "fn handle_login_request\|fn login\b\|fn on_login\|async fn login" -A 6 $CONN
+          grep -n "fn .*(&mut self" $CONN | head -60
+
+          echo ""
+          echo "######## A6. Connection::new — CAMPOS INITIAIS (560,640) ########"
+          sed -n '560,640p' $CONN
+
+          echo ""
+          echo "######## A7. reset_session_scope_for_login E CHAMADORES ########"
+          grep -n "fn reset_session_scope_for_login" -A 12 $CONN
+          grep -n "reset_session_scope_for_login" $CONN
+
+          echo ""
+          echo "######## A8. ONDE CONN E CRIADO NO LOOP (o 'conn' do handler) ########"
+          grep -n "async fn run\|fn run(\|let mut conn\|Connection::new(stream)\|Self::new(" $CONN | head -30
+          echo "--- corpo do run (primeiras 60 linhas apos a signature) ---"
+          awk '/async fn run\(/{f=NR} f && NR>=f && NR<=f+60' $CONN
+
+          echo ""
+          echo "######## A9. IDENTIFICADOR DA CONEXAO: id ########"
+          grep -n "self\.inner\.id()\|conn\.inner\.id()\|unauthorized" $CONN | head -40
+          grep -n "struct ConnInner" -A 12 $CONN
+
+          echo ""
+          echo "######## A10. CM: CLIENTS, add/remove e o JSON p/ UI ########"
+          grep -n "CLIENTS" $CM | head -40
+          grep -n "fn add_connection\|fn remove_connection\|fn get_clients_state\|fn switch_permission\b" -A 25 $CM
+          echo "--- struct Client no lado CM (serializado p/ Dart) ---"
+          grep -rn "pub struct Client\b" -A 45 src/ui_interface.rs src/server/connection.rs $CM | head -120
+
+          echo ""
+          echo "######## A11. SERIALIZACAO DOS CAMPOS DE PERMISSAO P/ DART ########"
+          grep -rn "keyboard\|clipboard\|\"file\"\|restart\|recording\|block_input\|privacy_mode" src/ui_interface.rs | grep -i "insert\|json\|serialize\|=>" | head -40
+          grep -rn "fn to_json\|impl Serialize\|#\[derive(.*Serialize" -A 40 src/ui_interface.rs | head -80
+
+          echo ""
+          echo "######## A12. PERMISSION() E is_permission_enabled_locally (estado POS-PATCH) ########"
+          grep -n "fn permission" -A 35 $CONN
+          grep -n "fn is_permission_enabled_locally" -A 25 $CONN
+
+          echo ""
+          echo "######## A13. ESTADO ATUAL DOS PATCHES APLICADOS ########"
+          echo "--- A: guard de permissao travada ---"
+          grep -n "is_locked_runtime_permission" -B 3 -A 6 $COMMON $CONN
+          echo "--- B: file no login ---"
+          grep -n "self\.file ||\|file_allowed" -B 6 -A 6 $CONN
+          echo "--- helper no common.rs ---"
+          grep -n "runtime_permission_key\|is_locked_runtime_permission" -A 20 $COMMON
+
+          echo ""
+          echo "######## A14. SEND_PERMISSION: O QUE VAI PARA O PEER ########"
+          grep -n "fn send_permission" -A 25 $CONN
+          grep -n "Permission::File\|Permission::file" $CONN
+
+          echo ""
+          echo "######## A15. LADO PEER: como o outgoing reage a Permission::File ########"
+          grep -rn "Permission::File\|Permission::file\|enable_file_transfer" src/client.rs | head -40
+          grep -n "fn enable_file_transfer\|enable_file_transfer" -B 5 -A 15 src/client.rs | head -80
+          echo "--- OPTION_ENABLE_FILE_COPY_PASTE no client ---"
+          grep -n "OPTION_ENABLE_FILE_COPY_PASTE" -B 8 -A 12 src/client.rs
+
+          echo ""
+          echo "######## A16. OPTION_ENABLE_FILE_TRANSFER: TODOS OS CONSUMIDORES ########"
+          grep -rn "OPTION_ENABLE_FILE_TRANSFER\|\"enable-file-transfer\"" src/ libs/ --include=*.rs
+          echo "--- ipc.rs 1396 contexto ---"
+          grep -n "OPTION_ENABLE_FILE_TRANSFER" -B 25 -A 15 src/ipc.rs
+
+          echo ""
+          echo "######## A17. ERRO: UNICO PONTO DE ORIGEM ########"
+          grep -rn "No permission of file transfer" src/ --include=*.rs
+          grep -rn "fn send_login_error" -A 15 src/ | head -40
+
+          echo ""
+          echo "######## FIM A ########"
+
+      - name: Diagnostico tamanho janela Sciter
+        shell: bash
+        run: |
+          set +e
+          echo "######## B0. ARQUIVOS DO UI SCITER ########"
+          ls -la src/ui/ 2>/dev/null
+          ls -la src/ui/*.html src/ui/*.tis src/ui/*.css 2>/dev/null
+
+          echo ""
+          echo "######## B1. ELEMENTO <window> E ATRIBUTOS ########"
+          grep -n "<window" -A 12 src/ui/index.html
+          grep -n "min-width\|min-height\|max-width\|max-height\|width=\|height=\|frame=" src/ui/index.html | head -40
+
+          echo ""
+          echo "######## B2. CSS / REGRAS DE TAMANHO NO HTML ########"
+          grep -n "width\|height\|resize\|overflow" src/ui/index.html | head -60
+          echo "--- blocos <style> inteiros ---"
+          awk '/<style/{f=1} f{print NR": "$0} /<\/style>/{f=0}' src/ui/index.html | head -120
+
+          echo ""
+          echo "######## B3. TAMANHO HARDCODED NO HTML ########"
+          grep -nE "\b(1024|960|900|800|768|720|640|600|480|400|360|320)\b" src/ui/index.html | head -40
+
+          echo ""
+          echo "######## B4. resizeTo / moveTo / API DE JANELA NOS .tis ########"
+          grep -rn "resizeTo\|moveTo\|window\.clientWidth\|window\.clientHeight\|setRect\|\.width\|\.height" src/ui/*.tis src/ui/*.html | head -60
+
+          echo ""
+          echo "######## B5. RUST: CRIACAO DA JANELA SCITER ########"
+          grep -rn "WindowAttr\|Window::new\|new_window\|create_window\|sciter::behavior\|WindowBuilder" src/ --include=*.rs | head -50
+          grep -rn "WindowAttr" -A 15 src/ --include=*.rs | head -80
+
+          echo ""
+          echo "######## B6. RUST: set_size / get_size ########"
+          grep -rn "fn set_size\|fn get_size\|set_size(\|\.set_size\|SetSize" src/ --include=*.rs | head -40
+          echo "--- corpo de set_size ---"
+          grep -rn "fn set_size" -A 25 src/ui_session_interface.rs src/ui_interface.rs src/ui_cm_interface.rs 2>/dev/null | head -120
+
+          echo ""
+          echo "######## B7. RUST: HANDLERS DE RESIZE ########"
+          grep -rn "OnSize\|on_size\|Resize\|resize\|SCN_\|SC_HANDLE_\|WindowEvent\|frame_size" src/ui_session_interface.rs src/ui_interface.rs src/ui_cm_interface.rs 2>/dev/null | head -60
+
+          echo ""
+          echo "######## B8. RUST: TAMANHOS HARDCODED ########"
+          grep -nE "\b(1024|960|900|800|768|720|640|600|480|400|360|320)\b" src/ui_session_interface.rs src/ui_interface.rs src/ui_cm_interface.rs 2>/dev/null | head -50
+
+          echo ""
+          echo "######## B9. RESIZE PELA UI (barra de titulo / botao) ########"
+          grep -rn "resizable\|resizable=\|WC_\|WS_THICKFRAME\|thick" src/ --include=*.rs --include=*.html --include=*.tis | head -40
+
+          echo ""
+          echo "######## B10. DPI / SCALE (pode explainser a 'janela mais fina') ########"
+          grep -rn "dpi\|Dpi\|DPI\|scale_factor\|ScaleFactor\|device_scale" src/ --include=*.rs --include=*.html --include=*.tis | head -40
+
+          echo ""
+          echo "######## B11. COMO O FLUTTER FAZ (referencia de largura minima) ########"
+          grep -rn "minWidth\|minHeight\|minimumSize\|setMinimumSize\|WindowMinimumSize\|window_manager" flutter/lib/main.dart flutter/lib/desktop/ 2>/dev/null | head -40
+
+          echo ""
+          echo "######## B12. ENTRY POINT DO UI SCITER ########"
+          grep -rn "fn main\|ui::start\|start_ui\|SciterUI\|attach\|Window::attach" src/main.rs src/ui_session_interface.rs src/ui_interface.rs 2>/dev/null | head -40
+
+          echo ""
+          echo "######## FIM B ########"
+
 
       - name: Aplicar customizacao
         shell: bash
