@@ -287,6 +287,10 @@ jobs:
           git rev-parse --short HEAD 2>/dev/null
           git status --porcelain 2>/dev/null | head -20
           ls -la custom/ 2>/dev/null
+          echo ""
+          echo "################ 11. TAMANHO ################"
+          grep -rn "min-width\|min-height\|width:\|frame=" src/ui/index.html | head -30
+          grep -rn "set_size\|WindowAttr\|min_size\|Window::new\|\.width" src/ui_interface.rs src/ui_session_interface.rs | head -40
 
           echo ""
           echo "################ FIM ################"
