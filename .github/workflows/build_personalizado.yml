@@ -493,9 +493,23 @@ jobs:
           check "is_locked_runtime_permission"      src/common.rs                 "Lock (common.rs)"
           check "PATCH-CUSTOM:locked-permission"    src/server/connection.rs      "Lock (handler)"
           check "PATCH-CUSTOM:file-login"           src/server/connection.rs      "File (login)"
+          check "PATCH-CUSTOM:file-login"           src/server/connection.rs      "File (login)"
+          if [[ "${{ inputs.perfil }}" == "client-incoming" ]] && \
+             ! grep -qF "canModifyNamed" flutter/lib/desktop/pages/server_page.dart; then
+            echo "::error::Trava visual (server_page.dart) NAO foi aplicado"
+            fail=1
+          fi
           if [ "$fail" -ne 0 ]; then exit 1; fi
           echo "OK: todos os patches aplicados"
 
+          if [ "$fail" -ne 0 ]; then exit 1; fi
+          echo "OK: todos os patches aplicados"
+          if [[ "${{ inputs.perfil }}" == "client-incoming" ]] && \
+             ! grep -qF "canModifyNamed" flutter/lib/desktop/pages/server_page.dart; then
+            echo "::error::Trava visual (server_page.dart) NAO foi aplicado"
+            fail=1
+          fi
+          
       - name: Verificar patches aplicados
         shell: bash
         run: |
