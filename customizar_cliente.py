@@ -476,21 +476,22 @@ def patch_file_login_debug():
     pat = re.compile(r"([ \t]*)if !\(self\.file \|\| Self::permission\(\s*"
                      r"keys::OPTION_ENABLE_FILE_TRANSFER,\s*"
                      r"&self\.control_permissions,\s*\)\)")
-    if not pat.search(src):
+    m = pat.search(src)
+    if not m:
         sys.exit("::error::checagem patchada de file-transfer nao encontrada em %s\n"
                  "Rode patch_file_login() antes." % CONN)
-    ind = pat.search(src).group(1)
-    src = pat.sub(lambda g:
-        "%slet file_allowed = self.file\n"
-        "%s    || Self::permission(\n"
-        "%s        keys::OPTION_ENABLE_FILE_TRANSFER,\n"
-        "%s        &self.control_permissions);\n"
-        "%slog::info!(\"file-transfer login: self.file={} allowed={}\",\n"
-        "%s           self.file, file_allowed);\n"
-        "%sif !file_allowed {" % ((ind,) * 6),
-        src, count=1)
+    ind = m.group(1)
+    block = (ind + "let file_allowed = self.file\n"
+             + ind + "    || Self::permission(\n"
+             + ind + "        keys::OPTION_ENABLE_FILE_TRANSFER,\n"
+             + ind + "        &self.control_permissions);\n"
+             + ind + "log::info!(\"file-transfer login: self.file={} allowed={}\",\n"
+             + ind + "           self.file, file_allowed);\n"
+             + ind + "if !file_allowed {")
+    src = src[:m.start()] + block + src[m.end():]
     _write(CONN, src)
     print("  debug file aplicado em", CONN)
+
 
 # -------------------------------------------------------------------- main
 
