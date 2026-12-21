@@ -465,6 +465,12 @@ jobs:
           echo "######## B12. ENTRY POINT DO UI SCITER ########"
           grep -rn "fn main\|ui::start\|start_ui\|SciterUI\|attach\|Window::attach" src/main.rs src/ui_session_interface.rs src/ui_interface.rs 2>/dev/null | head -40
 
+          echo "######## B13. index.tis linhas 1-80 ########"
+          sed -n '1,80p' src/ui/index.tis
+          echo ""
+          echo "######## B14. ui.rs linhas 370-430 (get_size/set_size) ########"
+          sed -n '370,430p' src/ui.rs
+          
           echo ""
           echo "######## FIM B ########"
 
@@ -505,6 +511,25 @@ jobs:
             exit 1
           fi
           echo "OK: patches aplicados"
+
+      - name: Verificar patches aplicados
+        shell: bash
+        run: |
+          set +e
+          CONN=src/server/connection.rs
+          echo "######## P1. GUARD DE PERMISSAO TRAVADA ########"
+          grep -n "is_locked_runtime_permission" -B 3 -A 8 src/common.rs $CONN
+          echo ""
+          echo "######## P2. FILE NO LOGIN (estado patchado) ########"
+          grep -n "OPTION_ENABLE_FILE_TRANSFER" -B 12 -A 10 $CONN | sed -n '1,80p'
+          echo ""
+          echo "######## P3. DEFAULT_SETTINGS / OVERWRITE ########"
+          grep -n "pub static ref \(DEFAULT_SETTINGS\|OVERWRITE_SETTINGS\)" -A 20 libs/hbb_common/src/config.rs
+          echo ""
+          echo "######## P4. DART ########"
+          grep -n "canModifyNamed\|lockedPermissions" -B 3 -A 6 flutter/lib/desktop/pages/server_page.dart
+          echo ""
+          echo "######## FIM P ########"
           
       - name: Restore bridge files
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
