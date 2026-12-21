@@ -43,17 +43,19 @@ DART = "flutter/lib/common.dart"
 MAIN = "flutter/lib/main.dart"
 TAB_PAGE = "flutter/lib/desktop/pages/desktop_tab_page.dart"
 SERVER_PAGE = "flutter/lib/desktop/pages/server_page.dart"
+
+# Marcadores de ancora. Sobrevivem a patches temporarios de debug e permitem
+# que o workflow verifique, por busca literal, que cada patch entrou.
 PATCH_MARKER = "PATCH-CUSTOM:file-login"
 PATCH_MARKER_LOCK = "PATCH-CUSTOM:locked-permission"
 
 # ------------------------------------------------- politicas de permissao
 #
 # Só importa o que tem botao na janela de aceite (server_page.dart, GridView).
-# Os 8 botoes sao: keyboard, clipboard, audio, file, restart, recording,
+# Os 8 botoes: keyboard, clipboard, audio, file, restart, recording,
 # block_input, privacy_mode.
 
-# Nascem LIGADOS e o botao fica travado: o suporte precisa funcionar sem
-# dependencia de acao do cliente.
+# Nascem LIGADOS e o botao fica travado.
 LOCKED = {
     "enable-keyboard": "Y",
     "enable-audio": "Y",
@@ -61,16 +63,26 @@ LOCKED = {
     "enable-remote-restart": "Y",
 }
 
-# Botoes travados na interface (mesma ideia de LOCKED, em nome de UI).
+# Os mesmos, em nome de UI (o que o Dart envia em cmSwitchPermission).
 LOCKED_UI = ["keyboard", "clipboard", "audio", "restart"]
 
-# Nasce DESLIGADO e o botao fica livre: o tecnico pede e o cliente liga.
+# Nascem DESLIGADOS e o botao fica livre.
 DEFAULTS = {
     "enable-file-transfer": "N",
     "enable-record-session": "N",
     "enable-block-input": "N",
     "enable-privacy-mode": "N",
-} 
+}
+
+# ---- NAO controlam nenhum botao; ausentes, ficam LIGADOS (option2bool("")).
+# ---- Descomente se quiser restringir camera / terminal / tunnel / impressora.
+# EXTRA_DEFAULT_OFF = {
+#     "enable-file-copy-paste": "N",
+#     "enable-camera": "N",
+#     "enable-remote-printer": "N",
+#     "enable-tunnel": "N",
+#     "enable-terminal": "N",
+# }
 
 HELPER_RUST = (
     '/// Nome usado na UI (cmSwitchPermission) -> chave de configuracao.\n'
@@ -192,7 +204,7 @@ def rewrite(path, patterns, required=False):
     src = _read(path)
     total = 0
     for pattern, replacement in patterns:
-        src, count = re.subn(pattern, replacement, src)
+        src, count = re.subn(pattern, replacement, src, flags=re.S)
         total += count
     if total == 0:
         if required:
@@ -204,12 +216,17 @@ def rewrite(path, patterns, required=False):
     return total
 
 
+def _fail_context(path, needle, what):
+    ctx = [ln for ln in _read(path).splitlines() if needle in ln][:6]
+    sys.exit("::error::%s nao encontrado em %s\nOcorrencias:\n%s"
+             % (what, path, "\n".join(ctx)))
+
+
 # ------------------------------------------------------------------ patches
 
 def patch_statics(path):
     """Preenche os maps de configuracao na declaracao dos statics."""
-    with open(path, encoding="utf-8") as fh:
-        src = fh.read()
+    src = _read(path)
     for key, name in NAMES.items():
         pattern = re.compile(
             r"pub static ref %s: RwLock<HashMap<String, String>> = Default::default\(\);"
@@ -248,10 +265,16 @@ def patch_password(path):
 
 def patch_check_update(path):
     """Desativa a busca e o banner de nova versao."""
-    rewrite(path, [
-        (r"void checkUpdate\(\)\s*\{.*?\n\}",
-         "void checkUpdate() {\n  // no-op: atualizacao desativada\n}"),
-    ])
+    if not os.path.isfile(path):
+        print("AVISO: %s nao encontrado, pulando check_update" % path)
+        return
+    src = _read(path)
+    new, n = re.subn(r"void checkUpdate\(\)\s*\{.*?\n\}",
+                     "void checkUpdate() {\n  // no-op: atualizacao desativada\n}",
+                     src, flags=re.S)
+    if n:
+        _write(path, new)
+    print("  check_update -> %d substituicoes em %s" % (n, path))
 
 
 def patch_resizable():
@@ -268,18 +291,17 @@ def patch_resizable():
 #
 # Arquitetura confirmada no codigo (RustDesk 1.5.3):
 #
-#   Connection::new (connection.rs:600-608) decide os 8 campos a partir de
-#   Self::permission() -> is_permission_enabled_locally() -> Config::get_option().
-#   Aqui o OVERWRITE_SETTINGS/DEFAULT_SETTINGS ja fazem o trabalho: nascem
-#   ligados/desligados conforme a politica.
+#   Connection::new decide os 8 campos via Self::permission() ->
+#   is_permission_enabled_locally() -> Config::get_option(). OVERWRITE_SETTINGS
+#   e DEFAULT_SETTINGS ja garantem o valor inicial correto.
 #
-#   O botao da UI manda Data::SwitchPermission para o handler (connection.rs:811),
-#   que ja tem branch para os 8 nomes e faz `conn.<campo> = enabled`. NAO passa
-#   pelo Config. Por isso o LOCKED precisa de uma recusa explicita no handler.
+#   O botao manda Data::SwitchPermission para o handler, que tem branch para os
+#   8 nomes e faz `conn.<campo> = enabled`. NAO passa pelo Config. Por isso o
+#   LOCKED precisa de recusa explicita no handler.
 #
-#   Excecao: file-transfer. Alem do branch, a decisao e RE-LIDA no login
-#   (connection.rs:2992) via Self::permission(), o que descarta o conn.file
-#   definido pelo botao. Por isso precisa do `self.file ||`.
+#   Excecao: file-transfer. A decisao e RE-LIDA no login via Self::permission(),
+#   descartando o conn.file definido pelo botao. Por isso do `self.file ||`.
+
 
 def patch_locked_permissions():
     """Recusa no Rust qualquer mudanca em permissao travada pelo perfil."""
@@ -290,7 +312,7 @@ def patch_locked_permissions():
     else:
         m = re.search(r"^pub fn get_control_permission\(", src, re.M)
         if not m:
-            sys.exit("::error::get_control_permission nao encontrado em %s" % COMMON)
+            _fail_context(COMMON, "get_control_permission", "get_control_permission")
         src = src[:m.start()] + HELPER_RUST + src[m.start():]
         _write(COMMON, src)
         print("  lock rust: helper aplicado em", COMMON)
@@ -300,13 +322,10 @@ def patch_locked_permissions():
     if PATCH_MARKER_LOCK in s:
         print("  lock rust: handler ja aplicado, pulando")
         return
-    # Ancora so na assinatura do branch; o indent do group(1) e o da propria linha.
     pat = re.compile(r"^([ \t]*)ipc::Data::SwitchPermission\{name, enabled\} => \{\n", re.M)
     m = pat.search(s)
     if not m:
-        ctx = [ln for ln in s.splitlines() if "SwitchPermission" in ln][:6]
-        sys.exit("::error::branch SwitchPermission nao encontrado em %s\nOcorrencias:\n%s"
-                 % (CONN, "\n".join(ctx)))
+        _fail_context(CONN, "SwitchPermission", "branch SwitchPermission")
     ind = m.group(1) + "    "
     guard = (ind + '// ' + PATCH_MARKER_LOCK + '\n'
              + ind + 'if crate::common::is_locked_runtime_permission(&name) {\n'
@@ -317,43 +336,56 @@ def patch_locked_permissions():
     _write(CONN, s)
     print("  lock rust: handler aplicado em", CONN)
 
-    s = _read(CONN)
-    if "is_locked_runtime_permission" in s:
-        print("  lock rust: handler ja aplicado, pulando")
-        return
-    # Ancora so na assinatura do branch; nao depende do texto do log.
-    pat = re.compile(r"^([ \t]*)ipc::Data::SwitchPermission\{name, enabled\} => \{\n", re.M)
-    m = pat.search(s)
-    if not m:
-        ctx = [ln for ln in s.splitlines()
-               if "SwitchPermission" in ln and "=>" in ln][:6]
-        sys.exit("::error::branch SwitchPermission nao encontrado em %s\nOcorrencias:\n%s"
-                 % (CONN, "\n".join(ctx)))
-    ind = m.group(1) + "    "
-    ind = mm.group(2) + "    "
-    s = pat.sub(lambda g: g.group(0)
-                + ind + '// ' + PATCH_MARKER_LOCK + '\n'
-                + ind + 'if crate::common::is_locked_runtime_permission(&name) {\n'
-                + ind + '    log::info!("blocked change of locked permission: {}", name);\n'
-                + ind + '    continue;\n'
-                + ind + '}\n',
-                s, count=1)
-    _write(CONN, s)
-    print("  lock rust: handler aplicado em", CONN)
 
 def patch_file_login():
     """O login de file-transfer respeita a decisao tomada na janela de aceite."""
     src = _read(CONN)
-    if "self.file ||" in src:
+    if PATCH_MARKER in src:
         print("  file login: ja aplicado, pulando")
         return
-    pat = re.compile(r"if !(Self::permission\(\s*keys::OPTION_ENABLE_FILE_TRANSFER,\s*"
+    pat = re.compile(r"([ \t]*)if !(Self::permission\(\s*keys::OPTION_ENABLE_FILE_TRANSFER,\s*"
                      r"&self\.control_permissions,\s*\))")
-    if not pat.search(src):
+    m = pat.search(src)
+    if not m:
         sys.exit("::error::checagem de file-transfer no login nao encontrada em %s" % CONN)
-    src = pat.sub(lambda m: "if !(self.file || %s)" % m.group(1), src, count=1)
+    ind = m.group(1)
+    src = (src[:m.start()]
+           + ind + "// " + PATCH_MARKER + "\n"
+           + ind + "if !(self.file || %s)" % m.group(2)
+           + src[m.end():])
     _write(CONN, src)
     print("  file login aplicado em", CONN)
+
+
+def patch_file_login_debug():
+    """TEMPORARIO: loga o estado real na checagem de file-transfer.
+
+    ATENCAO: o match consome o `)` final de `if !(...)`, mas o ` {` que abre o
+    bloco NAO faz parte do match. Por isso o bloco substituto termina em
+    `if !file_allowed` SEM chave -- a chave original vem logo depois.
+    """
+    src = _read(CONN)
+    if "file-transfer login:" in src:
+        print("  debug file: ja aplicado, pulando")
+        return
+    pat = re.compile(r"([ \t]*)if !\(self\.file \|\| Self::permission\(\s*"
+                     r"keys::OPTION_ENABLE_FILE_TRANSFER,\s*"
+                     r"&self\.control_permissions,\s*\)\)")
+    m = pat.search(src)
+    if not m:
+        sys.exit("::error::checagem patchada de file-transfer nao encontrada em %s\n"
+                 "Rode patch_file_login() antes." % CONN)
+    ind = m.group(1)
+    block = (ind + "let file_allowed = self.file\n"
+             + ind + "    || Self::permission(\n"
+             + ind + "        keys::OPTION_ENABLE_FILE_TRANSFER,\n"
+             + ind + "        &self.control_permissions)\n"
+             + ind + "log::info!(\"file-transfer login: self.file={} allowed={}\",\n"
+             + ind + "           self.file, file_allowed);\n"
+             + ind + "if !file_allowed")
+    src = src[:m.start()] + block + src[m.end():]
+    _write(CONN, src)
+    print("  debug file aplicado em", CONN)
 
 
 def patch_dart_lock():
@@ -407,7 +439,7 @@ def patch_dart_lock():
 
 
 def patch_icons():
-    """Aplica o icone personalizado (ambos os perfis)."""
+    """Aplica o icone personalizado (Windows e Linux)."""
     src_icon = "custom/icone.png"
     if not os.path.isfile(src_icon):
         print("AVISO: %s nao encontrado, pulando icones" % src_icon)
@@ -419,6 +451,12 @@ def patch_icons():
             if os.path.isfile(target):
                 shutil.copyfile(src_icon, target)
                 print("  png ->", target)
+
+    # build.py copia este para usr/share/icons/hicolor/256x256/apps/rustdesk.png
+    for target in ("res/128x128@2x.png",):
+        if os.path.isfile(target):
+            shutil.copyfile(src_icon, target)
+            print("  png ->", target)
 
     try:
         from PIL import Image
@@ -445,6 +483,7 @@ def patch_display_name():
             fh.write(text)
         print("  nome ->", target)
 
+
 def patch_desktop_files():
     files = [p for p in glob.glob("**/*.desktop", recursive=True)
              if not p.startswith(("target/", "./target/", "build/", "./build/"))]
@@ -460,7 +499,7 @@ def patch_desktop_files():
                     lines[i] = "%s=%s\n" % (key, COMPANY)
                     changed = True
         if changed:
-            with open(target, "w", encoding="utf-8") as fh:   # <-- "w"
+            with open(target, "w", encoding="utf-8") as fh:
                 fh.write("".join(lines))
             print("  desktop ->", target)
 
@@ -497,51 +536,6 @@ def patch_android():
     except ImportError:
         print("AVISO: Pillow indisponivel, icone android nao gerado")
 
-def patch_file_login_debug():
-    """Loga o estado real na checagem de file-transfer (diagnostico)."""
-    src = _read(CONN)
-    if "file-transfer login:" in src:
-        print("  debug file: ja aplicado, pulando")
-        return
-    pat = re.compile(r"([ \t]*)if !\(self\.file \|\| Self::permission\(\s*"
-                     r"keys::OPTION_ENABLE_FILE_TRANSFER,\s*"
-                     r"&self\.control_permissions,\s*\)\)")
-    m = pat.search(src)
-    if not m:
-        sys.exit("::error::checagem patchada de file-transfer nao encontrada em %s\n"
-                 "Rode patch_file_login() antes." % CONN)
-    ind = m.group(1)
-    block = (ind + "let file_allowed = self.file\n"
-             + ind + "    || Self::permission(\n"
-             + ind + "        keys::OPTION_ENABLE_FILE_TRANSFER,\n"
-             + ind + "        &self.control_permissions);\n"
-             + ind + "log::info!(\"file-transfer login: self.file={} allowed={}\",\n"
-             + ind + "           self.file, file_allowed);\n"
-             + ind + "if !file_allowed {")
-    src = src[:m.start()] + block + src[m.end():]
-    _write(CONN, src)
-    print("  debug file aplicado em", CONN)
-
-def patch_file_login():
-    """O login de file-transfer respeita a decisao tomada na janela de aceite."""
-    src = _read(CONN)
-    if PATCH_MARKER in src:
-        print("  file login: ja aplicado, pulando")
-        return
-    pat = re.compile(r"([ \t]*)if !(Self::permission\(\s*keys::OPTION_ENABLE_FILE_TRANSFER,\s*"
-                     r"&self\.control_permissions,\s*\))")
-    m = pat.search(src)
-    if not m:
-        sys.exit("::error::checagem de file-transfer no login nao encontrada em %s" % CONN)
-    ind = m.group(1)
-    src = (src[:m.start()]
-           + ind + "// " + PATCH_MARKER + "\n"
-           + ind + "if !(self.file || %s)" % m.group(2)
-           + src[m.end():])
-    _write(CONN, src)
-    print("  file login aplicado em", CONN)
-
-
 
 # -------------------------------------------------------------------- main
 
@@ -553,8 +547,7 @@ patch_check_update(DART)
 patch_resizable()
 patch_locked_permissions()
 patch_file_login()
-patch_file_login()
-patch_file_login_debug()
+patch_file_login_debug()   # temporario; remover depois do teste
 patch_icons()
 patch_display_name()
 patch_desktop_files()
