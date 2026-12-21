@@ -185,6 +185,8 @@ jobs:
           grep -n "Self::permission(" -B 3 -A 3 $CONN
           echo "--- 4.5 leituras de Config em connection.rs ---"
           grep -n "Config::get_option\|Config::get_bool_option\|get_local_option" $CONN | head -60
+          grep -n "self\.file\b" src/server/connection.rs
+          grep -rn "No permission of file transfer" src/
 
           echo ""
           echo "################ 5. CM: O QUE O TOGGLE DA JANELA DE ACEITE ALTERA ################"
@@ -291,7 +293,14 @@ jobs:
           echo "################ 11. TAMANHO ################"
           grep -rn "min-width\|min-height\|width:\|frame=" src/ui/index.html | head -30
           grep -rn "set_size\|WindowAttr\|min_size\|Window::new\|\.width" src/ui_interface.rs src/ui_session_interface.rs | head -40
-
+          grep -rn "min-width\|min-height\|frame=\|width:" src/ui/index.html | head -40
+          grep -rn "set_size\|WindowAttr\|Window::\|min_width" src/ui_interface.rs | head -40
+          
+          echo ""
+          echo "################ 12. ICONE ################"
+          grep -rn "icon.png\|hicolor\|Icon=\|\.desktop" build.py res/deb/ 2>/dev/null | head -40
+          ls -R res/deb 2>/dev/null | head -40
+          
           echo ""
           echo "################ FIM ################"
 
