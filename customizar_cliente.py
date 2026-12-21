@@ -72,6 +72,32 @@ DEFAULTS = {
     "enable-privacy-mode": "N",
 } 
 
+HELPER_RUST = (
+    '/// Nome usado na UI (cmSwitchPermission) -> chave de configuracao.\n'
+    'fn runtime_permission_key(name: &str) -> Option<&\'static str> {\n'
+    '    Some(match name {\n'
+    '        "keyboard"     => "enable-keyboard",\n'
+    '        "clipboard"    => "enable-clipboard",\n'
+    '        "audio"        => "enable-audio",\n'
+    '        "restart"      => "enable-remote-restart",\n'
+    '        "file"         => "enable-file-transfer",\n'
+    '        "recording"    => "enable-record-session",\n'
+    '        "block_input"  => "enable-block-input",\n'
+    '        "privacy_mode" => "enable-privacy-mode",\n'
+    '        _ => return None,\n'
+    '    })\n'
+    '}\n'
+    '\n'
+    '/// true quando o perfil travou a permissao (chave em OVERWRITE_SETTINGS).\n'
+    'pub fn is_locked_runtime_permission(name: &str) -> bool {\n'
+    '    match runtime_permission_key(name) {\n'
+    '        Some(k) => config::OVERWRITE_SETTINGS.read().unwrap().contains_key(k),\n'
+    '        None => false,\n'
+    '    }\n'
+    '}\n'
+    '\n'
+)
+
 # Chaves em OVERWRITE_SETTINGS ficam imunes a alteracao:
 # is_option_can_save() retorna false e set_option() recusa gravar.
 overwrite = {
@@ -257,6 +283,7 @@ def patch_resizable():
 
 def patch_locked_permissions():
     """Recusa no Rust qualquer mudanca em permissao travada pelo perfil."""
+    # --- helper em common.rs ---
     src = _read(COMMON)
     if "is_locked_runtime_permission" in src:
         print("  lock rust: helper ja aplicado, pulando")
@@ -264,32 +291,31 @@ def patch_locked_permissions():
         m = re.search(r"^pub fn get_control_permission\(", src, re.M)
         if not m:
             sys.exit("::error::get_control_permission nao encontrado em %s" % COMMON)
-        src = (src[:m.start()] +
-               '/// Nome usado na UI (cmSwitchPermission) -> chave de configuracao.\n'
-               'fn runtime_permission_key(name: &str) -> Option<&\'static str> {\n'
-               '    Some(match name {\n'
-               '        "keyboard"     => "enable-keyboard",\n'
-               '        "clipboard"    => "enable-clipboard",\n'
-               '        "audio"        => "enable-audio",\n'
-               '        "restart"      => "enable-remote-restart",\n'
-               '        "file"         => "enable-file-transfer",\n'
-               '        "recording"    => "enable-record-session",\n'
-               '        "block_input"  => "enable-block-input",\n'
-               '        "privacy_mode" => "enable-privacy-mode",\n'
-               '        _ => return None,\n'
-               '    })\n'
-               '}\n'
-               '\n'
-               '/// true quando o perfil travou a permissao (chave em OVERWRITE_SETTINGS).\n'
-               'pub fn is_locked_runtime_permission(name: &str) -> bool {\n'
-               '    match runtime_permission_key(name) {\n'
-               '        Some(k) => config::OVERWRITE_SETTINGS.read().unwrap().contains_key(k),\n'
-               '        None => false,\n'
-               '    }\n'
-               '}\n'
-               '\n' + src[m.start():])
+        src = src[:m.start()] + HELPER_RUST + src[m.start():]
         _write(COMMON, src)
         print("  lock rust: helper aplicado em", COMMON)
+
+    # --- guard no handler SwitchPermission ---
+    s = _read(CONN)
+    if PATCH_MARKER_LOCK in s:
+        print("  lock rust: handler ja aplicado, pulando")
+        return
+    # Ancora so na assinatura do branch; o indent do group(1) e o da propria linha.
+    pat = re.compile(r"^([ \t]*)ipc::Data::SwitchPermission\{name, enabled\} => \{\n", re.M)
+    m = pat.search(s)
+    if not m:
+        ctx = [ln for ln in s.splitlines() if "SwitchPermission" in ln][:6]
+        sys.exit("::error::branch SwitchPermission nao encontrado em %s\nOcorrencias:\n%s"
+                 % (CONN, "\n".join(ctx)))
+    ind = m.group(1) + "    "
+    guard = (ind + '// ' + PATCH_MARKER_LOCK + '\n'
+             + ind + 'if crate::common::is_locked_runtime_permission(&name) {\n'
+             + ind + '    log::info!("blocked change of locked permission: {}", name);\n'
+             + ind + '    continue;\n'
+             + ind + '}\n')
+    s = s[:m.end()] + guard + s[m.end():]
+    _write(CONN, s)
+    print("  lock rust: handler aplicado em", CONN)
 
     s = _read(CONN)
     if "is_locked_runtime_permission" in s:
