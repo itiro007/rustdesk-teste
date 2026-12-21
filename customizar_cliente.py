@@ -108,6 +108,26 @@ HELPER_RUST = (
     '    }\n'
     '}\n'
     '\n'
+    '\n'
+    '/// Chaves decididas em runtime (janela de aceite). O handler\n'
+    '/// SwitchPermission grava aqui; Connection::permission() consulta antes\n'
+    '/// de Config/ControlPermissions. Sobrevive a reconexoes, morre com o app.\n'
+    'pub static RUNTIME_PERMISSIONS:\n'
+    '    std::sync::RwLock<std::collections::HashMap<String, bool>> =\n'
+    '    std::sync::RwLock::new(std::collections::HashMap::new());\n'
+    '\n'
+    'pub fn set_runtime_permission(key: &str, enabled: bool) {\n'
+    '    if config::OVERWRITE_SETTINGS.read().unwrap().contains_key(key) {\n'
+    '        return;\n'
+    '    }\n'
+    '    RUNTIME_PERMISSIONS.write().unwrap().insert(key.to_string(), enabled);\n'
+    '    log::info!("runtime permission {} = {}", key, enabled);\n'
+    '}\n'
+    '\n'
+    'pub fn get_runtime_permission(key: &str) -> Option<bool> {\n'
+    '    RUNTIME_PERMISSIONS.read().unwrap().get(key).copied()\n'
+    '}\n'
+    '\n'
 )
 
 # Chaves em OVERWRITE_SETTINGS ficam imunes a alteracao:
@@ -328,9 +348,12 @@ def patch_locked_permissions():
         _fail_context(CONN, "SwitchPermission", "branch SwitchPermission")
     ind = m.group(1) + "    "
     guard = (ind + '// ' + PATCH_MARKER_LOCK + '\n'
-             + ind + 'if crate::common::is_locked_runtime_permission(&name) {\n'
-             + ind + '    log::info!("blocked change of locked permission: {}", name);\n'
-             + ind + '    continue;\n'
+             + ind + 'if let Some(k) = crate::common::runtime_permission_key(&name) {\n'
+             + ind + '    if crate::common::is_locked_runtime_permission(&name) {\n'
+             + ind + '        log::info!("blocked change of locked permission: {}", name);\n'
+             + ind + '        continue;\n'
+             + ind + '    }\n'
+             + ind + '    crate::common::set_runtime_permission(k, enabled);\n'
              + ind + '}\n')
     s = s[:m.end()] + guard + s[m.end():]
     _write(CONN, s)
@@ -536,6 +559,24 @@ def patch_android():
     except ImportError:
         print("AVISO: Pillow indisponivel, icone android nao gerado")
 
+def patch_permission_override():
+    """permission() respeita o que foi decidido na janela de aceite."""
+    s = _read(CONN)
+    if "PATCH-CUSTOM:permission-override" in s:
+        print("  permission override: ja aplicado, pulando")
+        return
+    m = re.search(r"^([ \t]*(?:pub )?fn permission\b[^{]*\{)", s, re.M)
+    if not m:
+        _fail_context(CONN, "fn permission", "fn permission")
+    ind = m.group(1).rstrip()
+    block = (m.group(1)
+             + "\n" + ind + "    // " + "PATCH-CUSTOM:permission-override" + "\n"
+             + ind + "    if let Some(v) = crate::common::get_runtime_permission(key) {\n"
+             + ind + "        return v;\n"
+             + ind + "    }")
+    _write(CONN, s[:m.start()] + block + s[m.end():])
+    print("  permission override aplicado em", CONN)
+
 
 # -------------------------------------------------------------------- main
 
@@ -546,6 +587,7 @@ patch_password(PWD)
 patch_check_update(DART)
 patch_resizable()
 patch_locked_permissions()
+patch_permission_override()
 patch_file_login()
 patch_file_login_debug()   # temporario; remover depois do teste
 patch_icons()
