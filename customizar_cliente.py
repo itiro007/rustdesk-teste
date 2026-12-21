@@ -264,7 +264,6 @@ def patch_resizable():
 #   (connection.rs:2992) via Self::permission(), o que descarta o conn.file
 #   definido pelo botao. Por isso precisa do `self.file ||`.
 
-
 def patch_locked_permissions():
     """Recusa no Rust qualquer mudanca em permissao travada pelo perfil."""
     src = _read(COMMON)
@@ -305,23 +304,23 @@ def patch_locked_permissions():
     if "is_locked_runtime_permission" in s:
         print("  lock rust: handler ja aplicado, pulando")
         return
-    pat = re.compile(
-        r"(ipc::Data::SwitchPermission\{name, enabled\} => \{\n"
-        r"(\s*)log::info!\(\"Change permission \{name\) -> \{enabled\}\", name\);\n)")
-    mm = pat.search(s)
-    if not mm:
-        sys.exit("::error::handler SwitchPermission nao encontrado em %s" % CONN)
-    ind = mm.group(2)
-    s = pat.sub(
-        lambda g: g.group(0)
-                  + ind + 'if crate::common::is_locked_runtime_permission(&name) {\n'
-                  + ind + '    log::info!("blocked change of locked permission: {}", name);\n'
-                  + ind + '    continue;\n'
-                  + ind + '}\n',
-        s, count=1)
+    # Ancora so na assinatura do branch; nao depende do texto do log.
+    pat = re.compile(r"^([ \t]*)ipc::Data::SwitchPermission\{name, enabled\} => \{\n", re.M)
+    m = pat.search(s)
+    if not m:
+        ctx = [ln for ln in s.splitlines()
+               if "SwitchPermission" in ln and "=>" in ln][:6]
+        sys.exit("::error::branch SwitchPermission nao encontrado em %s\nOcorrencias:\n%s"
+                 % (CONN, "\n".join(ctx)))
+    ind = m.group(1) + "    "
+    s = pat.sub(lambda g: g.group(0)
+                + ind + 'if crate::common::is_locked_runtime_permission(&name) {\n'
+                + ind + '    log::info!("blocked change of locked permission: {}", name);\n'
+                + ind + '    continue;\n'
+                + ind + '}\n',
+                s, count=1)
     _write(CONN, s)
     print("  lock rust: handler aplicado em", CONN)
-
 
 def patch_file_login():
     """O login de file-transfer respeita a decisao tomada na janela de aceite."""
