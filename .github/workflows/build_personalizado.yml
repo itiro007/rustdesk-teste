@@ -474,43 +474,27 @@ jobs:
           echo ""
           echo "######## FIM B ########"
 
-
       - name: Aplicar customizacao
         shell: bash
         run: |
           pip install pillow
           python3 customizar_cliente.py "${{ inputs.perfil }}" "${{ inputs.nome }}" "${{ inputs.servidor }}" "${{ inputs.chave_publica }}"
-          if ! grep -q "allow-remote-config-modification" libs/hbb_common/src/config.rs; then
-            echo "::error::customizar_cliente.py NAO foi aplicado em config.rs"
-            exit 1
-          fi
-          if ! grep -q "enable-file-transfer" libs/hbb_common/src/config.rs; then
-            echo "::error::DEFAULT_SETTINGS (enable-file-transfer) NAO foi aplicado"
-            exit 1
-          fi
-          if ! grep -q '"enable-record-session"' libs/hbb_common/src/config.rs; then
-            echo "::error::DEFAULT_SETTINGS (enable-record-session) NAO foi aplicado"
-            exit 1
-          fi
-          if ! grep -q "is_locked_runtime_permission" src/common.rs; then
-            echo "::error::Lock (common.rs) NAO foi aplicado"
-            exit 1
-          fi
-          if ! grep -q "is_locked_runtime_permission" src/server/connection.rs; then
-            echo "::error::Lock (handler SwitchPermission) NAO foi aplicado"
-            exit 1
-          fi
-          if ! grep -q 'if !(self.file || Self::permission(' src/server/connection.rs; then
-            echo "::error::Patch file (login) NAO foi aplicado"
-            exit 1
-          fi
-          echo "OK: patches aplicados"
-          if [[ "${{ inputs.perfil }}" == "client-incoming" ]] && \
-             ! grep -q "canModifyNamed" flutter/lib/desktop/pages/server_page.dart; then
-            echo "::error::Trava visual (server_page.dart) NAO foi aplicado"
-            exit 1
-          fi
-          echo "OK: patches aplicados"
+          echo "--- verificando patches ---"
+          fail=0
+          check() {
+            if ! grep -qF "$1" "$2"; then
+              echo "::error::$3 NAO foi aplicado em $2"
+              fail=1
+            fi
+          }
+          check "allow-remote-config-modification" libs/hbb_common/src/config.rs "overwrite (config)"
+          check '"enable-file-transfer"'            libs/hbb_common/src/config.rs "DEFAULTS (config)"
+          check '"enable-record-session"'           libs/hbb_common/src/config.rs "DEFAULTS (config)"
+          check "is_locked_runtime_permission"      src/common.rs                 "Lock (common.rs)"
+          check "PATCH-CUSTOM:locked-permission"    src/server/connection.rs      "Lock (handler)"
+          check "PATCH-CUSTOM:file-login"           src/server/connection.rs      "File (login)"
+          if [ "$fail" -ne 0 ]; then exit 1; fi
+          echo "OK: todos os patches aplicados"
 
       - name: Verificar patches aplicados
         shell: bash
@@ -898,31 +882,21 @@ jobs:
         run: |
           pip install pillow
           python3 customizar_cliente.py "${{ inputs.perfil }}" "${{ inputs.nome }}" "${{ inputs.servidor }}" "${{ inputs.chave_publica }}"
-          if ! grep -q "allow-remote-config-modification" libs/hbb_common/src/config.rs; then
-            echo "::error::customizar_cliente.py NAO foi aplicado em config.rs"
-            exit 1
-          fi
-          if ! grep -q "enable-file-transfer" libs/hbb_common/src/config.rs; then
-            echo "::error::DEFAULT_SETTINGS (enable-file-transfer) NAO foi aplicado"
-            exit 1
-          fi
-          if ! grep -q '"enable-record-session"' libs/hbb_common/src/config.rs; then
-            echo "::error::DEFAULT_SETTINGS (enable-record-session) NAO foi aplicado"
-            exit 1
-          fi
-          if ! grep -q "is_locked_runtime_permission" src/common.rs; then
-            echo "::error::Lock (common.rs) NAO foi aplicado"
-            exit 1
-          fi
-          if ! grep -q "is_locked_runtime_permission" src/server/connection.rs; then
-            echo "::error::Lock (handler SwitchPermission) NAO foi aplicado"
-            exit 1
-          fi
-          if ! grep -q 'if !(self.file || Self::permission(' src/server/connection.rs; then
-            echo "::error::Patch file (login) NAO foi aplicado"
-            exit 1
-          fi
-          echo "OK: patches aplicados"
+          echo "--- verificando patches ---"
+          fail=0
+          check() {
+            if ! grep -qF "$1" "$2"; then
+              echo "::error::$3 NAO foi aplicado em $2"
+              fail=1
+            fi
+          }
+          check "allow-remote-config-modification" libs/hbb_common/src/config.rs "overwrite (config)"
+          check '"enable-file-transfer"'            libs/hbb_common/src/config.rs "DEFAULTS (config)"
+          check '"enable-record-session"'           libs/hbb_common/src/config.rs "DEFAULTS (config)"
+          check "is_locked_runtime_permission"      src/common.rs                 "Lock (common.rs)"
+          check "PATCH-CUSTOM:locked-permission"    src/server/connection.rs      "Lock (handler)"
+          check "PATCH-CUSTOM:file-login"           src/server/connection.rs      "File (login)"
+          if [ "$fail" -ne 0 ]; then exit 1; fi
 
       - name: Install LLVM and Clang
         uses: rustdesk-org/install-llvm-action-32bit@6aa7d9ad3df84dff01cd4596dd0fc880a7f47fce
@@ -1139,31 +1113,21 @@ jobs:
         run: |
           pip install pillow
           python3 customizar_cliente.py "${{ inputs.perfil }}" "${{ inputs.nome }}" "${{ inputs.servidor }}" "${{ inputs.chave_publica }}"
-          if ! grep -q "allow-remote-config-modification" libs/hbb_common/src/config.rs; then
-            echo "::error::customizar_cliente.py NAO foi aplicado em config.rs"
-            exit 1
-          fi
-          if ! grep -q "enable-file-transfer" libs/hbb_common/src/config.rs; then
-            echo "::error::DEFAULT_SETTINGS (enable-file-transfer) NAO foi aplicado"
-            exit 1
-          fi
-          if ! grep -q '"enable-record-session"' libs/hbb_common/src/config.rs; then
-            echo "::error::DEFAULT_SETTINGS (enable-record-session) NAO foi aplicado"
-            exit 1
-          fi
-          if ! grep -q "is_locked_runtime_permission" src/common.rs; then
-            echo "::error::Lock (common.rs) NAO foi aplicado"
-            exit 1
-          fi
-          if ! grep -q "is_locked_runtime_permission" src/server/connection.rs; then
-            echo "::error::Lock (handler SwitchPermission) NAO foi aplicado"
-            exit 1
-          fi
-          if ! grep -q 'if !(self.file || Self::permission(' src/server/connection.rs; then
-            echo "::error::Patch file (login) NAO foi aplicado"
-            exit 1
-          fi
-          echo "OK: patches aplicados"
+          echo "--- verificando patches ---"
+          fail=0
+          check() {
+            if ! grep -qF "$1" "$2"; then
+              echo "::error::$3 NAO foi aplicado em $2"
+              fail=1
+            fi
+          }
+          check "allow-remote-config-modification" libs/hbb_common/src/config.rs "overwrite (config)"
+          check '"enable-file-transfer"'            libs/hbb_common/src/config.rs "DEFAULTS (config)"
+          check '"enable-record-session"'           libs/hbb_common/src/config.rs "DEFAULTS (config)"
+          check "is_locked_runtime_permission"      src/common.rs                 "Lock (common.rs)"
+          check "PATCH-CUSTOM:locked-permission"    src/server/connection.rs      "Lock (handler)"
+          check "PATCH-CUSTOM:file-login"           src/server/connection.rs      "File (login)"
+          if [ "$fail" -ne 0 ]; then exit 1; fi
 
       - name: Set Swap Space
         uses: pierotofy/set-swap-space@49819abfb41bd9b44fb781159c033dba90353a7c # v1.0
