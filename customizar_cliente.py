@@ -43,6 +43,8 @@ DART = "flutter/lib/common.dart"
 MAIN = "flutter/lib/main.dart"
 TAB_PAGE = "flutter/lib/desktop/pages/desktop_tab_page.dart"
 SERVER_PAGE = "flutter/lib/desktop/pages/server_page.dart"
+PATCH_MARKER = "PATCH-CUSTOM:file-login"
+PATCH_MARKER_LOCK = "PATCH-CUSTOM:locked-permission"
 
 # ------------------------------------------------- politicas de permissao
 #
@@ -302,7 +304,9 @@ def patch_locked_permissions():
         sys.exit("::error::branch SwitchPermission nao encontrado em %s\nOcorrencias:\n%s"
                  % (CONN, "\n".join(ctx)))
     ind = m.group(1) + "    "
+    ind = mm.group(2) + "    "
     s = pat.sub(lambda g: g.group(0)
+                + ind + '// ' + PATCH_MARKER_LOCK + '\n'
                 + ind + 'if crate::common::is_locked_runtime_permission(&name) {\n'
                 + ind + '    log::info!("blocked change of locked permission: {}", name);\n'
                 + ind + '    continue;\n'
@@ -492,6 +496,26 @@ def patch_file_login_debug():
     _write(CONN, src)
     print("  debug file aplicado em", CONN)
 
+def patch_file_login():
+    """O login de file-transfer respeita a decisao tomada na janela de aceite."""
+    src = _read(CONN)
+    if PATCH_MARKER in src:
+        print("  file login: ja aplicado, pulando")
+        return
+    pat = re.compile(r"([ \t]*)if !(Self::permission\(\s*keys::OPTION_ENABLE_FILE_TRANSFER,\s*"
+                     r"&self\.control_permissions,\s*\))")
+    m = pat.search(src)
+    if not m:
+        sys.exit("::error::checagem de file-transfer no login nao encontrada em %s" % CONN)
+    ind = m.group(1)
+    src = (src[:m.start()]
+           + ind + "// " + PATCH_MARKER + "\n"
+           + ind + "if !(self.file || %s)" % m.group(2)
+           + src[m.end():])
+    _write(CONN, src)
+    print("  file login aplicado em", CONN)
+
+
 
 # -------------------------------------------------------------------- main
 
@@ -502,6 +526,7 @@ patch_password(PWD)
 patch_check_update(DART)
 patch_resizable()
 patch_locked_permissions()
+patch_file_login()
 patch_file_login()
 patch_file_login_debug()
 patch_icons()
