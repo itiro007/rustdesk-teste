@@ -492,8 +492,8 @@ jobs:
           check '"enable-record-session"'           libs/hbb_common/src/config.rs "DEFAULTS (config)"
           check "is_locked_runtime_permission"      src/common.rs                 "Lock (common.rs)"
           check "PATCH-CUSTOM:locked-permission"    src/server/connection.rs      "Lock (handler)"
-          check "PATCH-CUSTOM:file-login"           src/server/connection.rs      "File (login)"
-          check "PATCH-CUSTOM:file-login"           src/server/connection.rs      "File (login)"
+          check "PATCH-CUSTOM:file-grant" src/server/connection.rs "File grant (tabela+guarda)"
+
           if [[ "${{ inputs.perfil }}" == "client-incoming" ]] && \
              ! grep -qF "canModifyNamed" flutter/lib/desktop/pages/server_page.dart; then
             echo "::error::Trava visual (server_page.dart) NAO foi aplicado"
@@ -527,6 +527,11 @@ jobs:
           echo "######## P4. DART ########"
           grep -n "canModifyNamed\|lockedPermissions" -B 3 -A 6 flutter/lib/desktop/pages/server_page.dart
           echo ""
+          echo "######## P2. FILE TRANSFER (grant por peer) ########"
+          grep -n "PATCH-CUSTOM:file-grant" -A 4 src/server/connection.rs
+          grep -n "FILE_TRANSFER_GRANTS\|FileGrantGuard" src/server/connection.rs
+          echo ""
+
           echo "######## FIM P ########"
           
       - name: Restore bridge files
@@ -908,8 +913,7 @@ jobs:
           check '"enable-file-transfer"'            libs/hbb_common/src/config.rs "DEFAULTS (config)"
           check '"enable-record-session"'           libs/hbb_common/src/config.rs "DEFAULTS (config)"
           check "is_locked_runtime_permission"      src/common.rs                 "Lock (common.rs)"
-          check "PATCH-CUSTOM:locked-permission"    src/server/connection.rs      "Lock (handler)"
-          check "PATCH-CUSTOM:file-login"           src/server/connection.rs      "File (login)"
+          check "PATCH-CUSTOM:file-grant" src/server/connection.rs "File grant (tabela+guarda)"
           if [ "$fail" -ne 0 ]; then exit 1; fi
 
       - name: Install LLVM and Clang
@@ -1140,7 +1144,7 @@ jobs:
           check '"enable-record-session"'           libs/hbb_common/src/config.rs "DEFAULTS (config)"
           check "is_locked_runtime_permission"      src/common.rs                 "Lock (common.rs)"
           check "PATCH-CUSTOM:locked-permission"    src/server/connection.rs      "Lock (handler)"
-          check "PATCH-CUSTOM:file-login"           src/server/connection.rs      "File (login)"
+          check "PATCH-CUSTOM:file-grant" src/server/connection.rs "File grant (tabela+guarda)"
           if [ "$fail" -ne 0 ]; then exit 1; fi
 
       - name: Set Swap Space
