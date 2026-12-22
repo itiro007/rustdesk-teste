@@ -563,18 +563,26 @@ def patch_file_grant():
         return
 
     # -------------------------------------------------- 1. helper + tabela ----
-    # O struct ConnInner e' precedido por #[derive(Clone, Default)]. E preciso
-    # inserir o bloco ANTES do `pub struct` mas DEPOIS dos atributos, senao o
-    # derive "gruda" no lazy_static e o build quebra (E0774 / E0277).
+    # ConnInner e' precedido por #[derive(Clone, Default)]. O bloco novo tem que
+    # entrar ANTES desses atributos, para que o derive continue colado no struct.
     m = re.search(r"^pub struct ConnInner \{", src, re.M)
     if m is None:
         _fail_context(CONN, "pub struct ConnInner", "ConnInner")
-    head = src[:m.start()].rstrip("\n").split("\n")
-    while head and head[-1].lstrip().startswith("#"):
-        head.pop()
-    if not head:
-        sys.exit("::error::atributos de ConnInner nao localizados")
-    src = "\n".join(head) + "\n" + FILE_GRANT_RUST + "\n" + src[m.start():]
+
+    lines = src[:m.start()].rstrip("\n").split("\n")
+    # localiza o inicio da sequencia de atributos que antecede o struct
+    j = len(lines) - 1
+    while j >= 0 and lines[j].lstrip().startswith("#"):
+        j -= 1
+    insert_at = j + 1
+
+    src = ("\n".join(lines[:insert_at])
+           + "\n"
+           + FILE_GRANT_RUST
+           + "\n"
+           + "\n".join(lines[insert_at:])
+           + "\n"
+           + src[m.start():])
     print("  [1/5] helper + tabela aplicados")
 
     # ------------------------------------------- 2. campo na struct ----------
