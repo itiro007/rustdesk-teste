@@ -35,7 +35,7 @@ COMPANY = company
 
 # Log extra no gate de file-transfer. Util para validar o patch em campo;
 # trocar para False na release.
-DEBUG_FILE_LOG = True
+DEBUG_FILE_LOG = False
 
 # -------------------------------------------------------------------- paths
 
