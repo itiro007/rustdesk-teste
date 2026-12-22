@@ -508,7 +508,17 @@ jobs:
             echo "::error::Trava visual (server_page.dart) NAO foi aplicado"
             fail=1
           fi
-          
+              
+      - name: Checar sintaxe Rust (rustfmt)
+        shell: bash
+        run: |
+          rustfmt --edition 2021 --check \
+            src/server/connection.rs \
+            src/common.rs \
+            libs/hbb_common/src/config.rs \
+            libs/hbb_common/src/password_security.rs || \
+            { echo "::warning::rustfmt apontou diferenca/sintaxe; veja acima"; }
+
       - name: Verificar patches aplicados
         shell: bash
         run: |
@@ -909,6 +919,16 @@ jobs:
           check "is_locked_runtime_permission"      src/common.rs                 "Lock (common.rs)" 
           check "PATCH-CUSTOM:permission-override" src/server/connection.rs "Override (permission)" 
           if [ "$fail" -ne 0 ]; then exit 1; fi
+              
+      - name: Checar sintaxe Rust (rustfmt)
+        shell: bash
+        run: |
+          rustfmt --edition 2021 --check \
+            src/server/connection.rs \
+            src/common.rs \
+            libs/hbb_common/src/config.rs \
+            libs/hbb_common/src/password_security.rs || \
+            { echo "::warning::rustfmt apontou diferenca/sintaxe; veja acima"; }
 
       - name: Install LLVM and Clang
         uses: rustdesk-org/install-llvm-action-32bit@6aa7d9ad3df84dff01cd4596dd0fc880a7f47fce
@@ -1139,6 +1159,16 @@ jobs:
           check "is_locked_runtime_permission"      src/common.rs                 "Lock (common.rs)" 
           check "PATCH-CUSTOM:permission-override" src/server/connection.rs "Override (permission)" 
           if [ "$fail" -ne 0 ]; then exit 1; fi
+              
+      - name: Checar sintaxe Rust (rustfmt)
+        shell: bash
+        run: |
+          rustfmt --edition 2021 --check \
+            src/server/connection.rs \
+            src/common.rs \
+            libs/hbb_common/src/config.rs \
+            libs/hbb_common/src/password_security.rs || \
+            { echo "::warning::rustfmt apontou diferenca/sintaxe; veja acima"; }
 
       - name: Set Swap Space
         uses: pierotofy/set-swap-space@49819abfb41bd9b44fb781159c033dba90353a7c # v1.0
