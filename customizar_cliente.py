@@ -593,15 +593,35 @@ def patch_file_grant():
            + ind + "    conn.file_grant = None;\n"
            + ind + "}\n"
            + src[m.end():])
-
-    # --- checagem no login da conexao de file transfer ---
-    pat = re.compile(r"^([ \t]*)if !\(Self::permission\(\s*"
-                     r"keys::OPTION_ENABLE_FILE_TRANSFER,\s*"
-                     r"&self\.control_permissions,\s*\)\)\s*\{", re.M)
+ 
+    # Aceita tanto `if !Self::permission(` quanto `if !(Self::permission(`.
+    pat = re.compile(
+        r"^([ \t]*)if !\(?Self::permission\(\s*"
+        r"keys::OPTION_ENABLE_FILE_TRANSFER,\s*"
+        r"&self\.control_permissions,\s*\)\)?\s*\{",
+        re.M)
     m = pat.search(src)
-    if not m:
-        _fail_context(CONN, "OPTION_ENABLE_FILE_TRANSFER",
-                      "checagem de file-transfer no login")
+    if m is None:
+        # Fallback: procura a partir do ramo FileTransfer do match de login.
+        arm = re.search(r"Some\(login_request::Union::FileTransfer\(ft\)\) => \{", src)
+        if arm is not None:
+            m = pat.search(src, arm.end())
+        else:
+            print("::error::ramo FileTransfer nao encontrado em", CONN)
+            sys.exit(1)
+
+    if m is None:
+        # imprime o texto real para diagnostico
+        lines = src.splitlines()
+        print("::error::checagem de file-transfer no login nao encontrada em", CONN)
+        for i, ln in enumerate(lines):
+            if "Union::FileTransfer(ft)" in ln:
+                print("---- contexto real (linhas %d-%d) ----" % (i + 1, i + 20))
+                for j in range(i, min(i + 20, len(lines))):
+                    print("%5d| %s" % (j + 1, lines[j]))
+                break
+        sys.exit(1)
+
     ind = m.group(1)
     block = (ind + "// " + PATCH_MARKER_FILE_GRANT + "\n"
              + ind + "let cfg_file = Self::permission(\n"
@@ -615,6 +635,15 @@ def patch_file_grant():
     src = src[:m.start()] + block + src[m.end():]
 
     _write(CONN, src)
+
+    # --- verificacao propria (evita patch silenciosamente incompleto) ---
+    for needle in (FILE_GRANT_ANCHOR,
+                   "file_grant: Option<FileGrantGuard>,",
+                   "file_grant: None,",
+                   "file_grant_set(&conn.lr.my_id, enabled);",
+                   "if !(granted || self.file || cfg_file) {"):
+        if needle not in src:
+            sys.exit("::error::patch incompleto, faltando: %s" % needle)
     print("  file grant aplicado em", CONN)
     
 # -------------------------------------------------------------------- main
