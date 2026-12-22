@@ -149,7 +149,8 @@ DEFAULTS = {
 #     "enable-terminal": "N",
 # }
 
-HELPER_RUST = (
+HELPER_RUST = ( 
+    '// PATCH-CUSTOM:locked-permission (common.rs)\n' 
     '/// Nome usado na UI (cmSwitchPermission) -> chave de configuracao.\n'
     'fn runtime_permission_key(name: &str) -> Option<&\'static str> {\n'
     '    Some(match name {\n'
