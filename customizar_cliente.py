@@ -33,6 +33,10 @@ if any(c in company for c in '"\\='):
 
 COMPANY = company
 
+# Log extra no gate de file-transfer. Util para validar o patch em campo;
+# trocar para False na release.
+DEBUG_FILE_LOG = True
+
 # -------------------------------------------------------------------- paths
 
 CFG = "libs/hbb_common/src/config.rs"
@@ -44,11 +48,10 @@ MAIN = "flutter/lib/main.dart"
 TAB_PAGE = "flutter/lib/desktop/pages/desktop_tab_page.dart"
 SERVER_PAGE = "flutter/lib/desktop/pages/server_page.dart"
 
-# Marcadores de ancora. Sobrevivem a patches temporarios de debug e permitem
-# que o workflow verifique, por busca literal, que cada patch entrou.
+# Marcadores de ancora. Permitem que o workflow verifique, por busca literal,
+# que cada patch entrou.
 PATCH_MARKER = "PATCH-CUSTOM:file-login"
 PATCH_MARKER_LOCK = "PATCH-CUSTOM:locked-permission"
-PATCH_MARKER_PERM = "PATCH-CUSTOM:permission-override"
 
 # ------------------------------------------------- politicas de permissao
 #
@@ -85,7 +88,7 @@ DEFAULTS = {
 #     "enable-terminal": "N",
 # }
 
-# Injetado em src/common.rs: mapa de decisoes de runtime + helper de trava.
+# Injetado em src/common.rs.
 HELPER_RUST = (
     '/// Nome usado na UI (cmSwitchPermission) -> chave de configuracao.\n'
     'pub fn runtime_permission_key(name: &str) -> Option<&\'static str> {\n'
@@ -111,9 +114,10 @@ HELPER_RUST = (
     '}\n'
     '\n'
     '/// Chaves de permissao decididas em runtime (janela de aceite).\n'
-    '/// O handler SwitchPermission grava aqui; Connection::permission() consulta\n'
-    '/// antes de Config/ControlPermissions. Sobrevive a reconexoes da sessao e\n'
-    '/// e descartado quando o processo encerra.\n'
+    '/// O handler SwitchPermission grava aqui. Serve para a decisao sobreviver\n'
+    '/// as reconexoes da sessao: quando o controle cai e o peer reconecta, nasce\n'
+    '/// um NOVO Connection com os campos de volta ao padrao, e o login de\n'
+    '/// file-transfer era recusado. O mapa e descartado quando o app encerra.\n'
     'pub static RUNTIME_PERMISSIONS:\n'
     '    std::sync::RwLock<std::collections::HashMap<String, bool>> =\n'
     '    std::sync::RwLock::new(std::collections::HashMap::new());\n'
@@ -214,8 +218,8 @@ def _write(path, src):
 def _brace_delta(src):
     """Best-effort: profundidade de chaves, ignorando strings/comentarios.
 
-    Serve como rede de seguranca: se um patch desequilibrar as chaves, o job
-    falha aqui com mensagem clara em vez de um erro críptico do rustc.
+    Rede de seguranca: se um patch desequilibrar as chaves, o job falha aqui
+    com mensagem clara em vez de um erro críptico do rustc.
     """
     depth = 0
     i, n = 0, len(src)
@@ -384,16 +388,19 @@ def patch_resizable():
 #      `conn.<campo> = enabled`. NAO passa pelo Config.
 #
 #   3) PROBLEMA: se a sessao cai e o controlador reconecta, nasce um NOVO
-#      Connection com o campo de volta ao padrao. O log mostrava exatamente:
+#      Connection com o campo de volta ao padrao. Os logs mostravam:
 #
-#        #635  Change permission file -> true            <- clique ok
+#        #635  Change permission file -> true                    <- clique ok
 #        (queda de rede)
-#        #636  file-transfer login: self.file=false allowed=false   <- negado
+#        #636  file-transfer login: self.file=false allowed=false  <- negado
 #
 #   4) SOLUCAO: o handler grava a decisao em RUNTIME_PERMISSIONS (common.rs) e
-#      o wrapper de Connection::permission() consulta esse mapa ANTES de
-#      Config/ControlPermissions. A decisao passa a valer para todas as
-#      reconexoes da mesma execucao do app.
+#      o gate de file-transfer no login consulta esse mapa. Assim a decisao vale
+#      para todas as reconexoes da mesma execucao do app.
+#
+#   Observacao: NAO mexemos em `fn permission`. Ha mais de uma funcao com esse
+#   nome em connection.rs e o 1o parametro nao e a chave de permissao, entao
+#   renomear/wrappar essa funcao quebra o build.
 
 
 def patch_locked_permissions():
@@ -430,53 +437,13 @@ def patch_locked_permissions():
     print("  lock rust: handler aplicado em", CONN)
 
 
-def patch_permission_override():
-    """Wrapper em Connection::permission(): runtime > Config/ControlPermissions.
-
-    NAO insere nada dentro do corpo original. A funcao real e renomeada para
-    permission_base() e um wrapper com o mesmo nome/assinatura e declarado
-    antes dela. Impossivel desequilibrar chaves dessa forma.
-    """
-    s = _read(CONN)
-    if PATCH_MARKER_PERM in s:
-        print("  permission override: ja aplicado, pulando")
-        return
-    pat = re.compile(
-        r"^([ \t]*)(pub(?:\([^)]*\))?\s+)?fn permission\(([^)]*)\)"
-        r"\s*(->\s*[^{]+?)?\s*\{", re.M)
-    m = pat.search(s)
-    if not m:
-        ctx = [ln for ln in s.splitlines() if "fn permission" in ln][:6]
-        sys.exit("::error::fn permission nao encontrada em %s\nOcorrencias:\n%s"
-                 % (CONN, "\n".join(ctx)))
-
-    indent = m.group(1)
-    vis = m.group(2) or ""
-    params = m.group(3).strip()
-    ret = (m.group(4) or "-> bool").strip()
-
-    pm = re.match(r"(\w+)\s*:", params)
-    if not pm:
-        sys.exit("::error::nao identifiquei o 1o parametro de fn permission: %r" % params)
-    arg = pm.group(1)
-
-    wrapper = (
-        indent + vis + "fn permission(" + params + ")\n"
-        + indent + "    " + ret + " {\n"
-        + indent + "    // " + PATCH_MARKER_PERM + "\n"
-        + indent + "    if let Some(v) = crate::common::get_runtime_permission(" + arg + ") {\n"
-        + indent + "        return v;\n"
-        + indent + "    }\n"
-        + indent + "    permission_base(" + params + ")\n"
-        + indent + "}\n"
-    )
-    head = s[m.start():m.end()].replace("fn permission(", "fn permission_base(", 1)
-    _write_rs(CONN, s[:m.start()] + wrapper + head + s[m.end():])
-    print("  permission override aplicado em", CONN)
-
-
 def patch_file_login():
-    """O login de file-transfer respeita a decisao tomada na janela de aceite."""
+    """Gate de file-transfer no login respeita a decisao da janela de aceite.
+
+    O regex captura `Self::permission(...)` ja com o parente de fechamento da
+    chamada; o `)` do `!(...)` vem do texto original que permanece depois do
+    match. Por isso NAO adicionamos nenhum parente extra.
+    """
     src = _read(CONN)
     if PATCH_MARKER in src:
         print("  file login: ja aplicado, pulando")
@@ -487,11 +454,17 @@ def patch_file_login():
     if not m:
         sys.exit("::error::checagem de file-transfer no login nao encontrada em %s" % CONN)
     ind = m.group(1)
-    src = (src[:m.start()]
-           + ind + "// " + PATCH_MARKER + "\n"
-           + ind + "if !(self.file || %s)" % m.group(2)
-           + src[m.end():])
-    _write_rs(CONN, src)
+    inner = ind + "    "
+    out = [ind + '// ' + PATCH_MARKER + '\n']
+    if DEBUG_FILE_LOG:
+        out.append(inner + 'log::info!("file-transfer gate: self.file={} runtime={:?}",\n'
+                   + inner + '       self.file, crate::common::get_runtime_permission(\n'
+                   + inner + '           "enable-file-transfer"));\n')
+    out.append(ind + 'if !(self.file\n')
+    out.append(inner + '|| crate::common::get_runtime_permission("enable-file-transfer")\n')
+    out.append(inner + '    .unwrap_or(false)\n')
+    out.append(inner + '|| %s' % m.group(2))
+    _write_rs(CONN, "".join(out) + src[m.end():])
     print("  file login aplicado em", CONN)
 
 
@@ -653,8 +626,7 @@ patch_password(PWD)
 patch_check_update(DART)
 patch_resizable()
 patch_locked_permissions()      # helper common.rs + guard/persistencia no handler
-patch_permission_override()     # wrapper de fn permission (runtime > config)
-patch_file_login()
+patch_file_login()              # gate cirurgico, consulta RUNTIME_PERMISSIONS
 patch_icons()
 patch_display_name()
 patch_desktop_files()
