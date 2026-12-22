@@ -45,9 +45,69 @@ TAB_PAGE = "flutter/lib/desktop/pages/desktop_tab_page.dart"
 SERVER_PAGE = "flutter/lib/desktop/pages/server_page.dart"
 
 # Marcadores de ancora. Sobrevivem a patches temporarios de debug e permitem
-# que o workflow verifique, por busca literal, que cada patch entrou.
-PATCH_MARKER = "PATCH-CUSTOM:file-login"
+# que o workflow verifique, por busca literal, que cada patch entrou. 
 PATCH_MARKER_LOCK = "PATCH-CUSTOM:locked-permission"
+PATCH_MARKER_FILE_GRANT = "PATCH-CUSTOM:file-grant"
+# Marcador do helper: evita duplicar caso o script rode duas vezes.
+FILE_GRANT_ANCHOR = "static ref FILE_TRANSFER_GRANTS"
+
+FILE_GRANT_RUST = '''
+// ---- PATCH-CUSTOM:file-grant -------------------------------------------------
+// A janela de transferencia de arquivos abre uma SEGUNDA conexao para o mesmo
+// peer. A permissao ligada pelo tecnico na janela de aceite existe apenas no
+// objeto Connection da sessao principal, entao a nova conexao a rejeitaria.
+// Esta tabela leva a concessao ate o peer; a guarda abaixo a remove quando a
+// conexao que a concedeu encerra.
+lazy_static::lazy_static! {
+    static ref FILE_TRANSFER_GRANTS:
+        std::sync::Mutex<std::collections::HashMap<String, bool>> =
+        std::sync::Mutex::new(std::collections::HashMap::new());
+}
+
+/// Peer id sem o sufixo "@servidor" (presente em conexoes entre servidores).
+fn file_grant_key(my_id: &str) -> String {
+    my_id.split('@').next().unwrap_or(my_id).to_owned()
+}
+
+fn file_grant_is(my_id: &str) -> bool {
+    let k = file_grant_key(my_id);
+    if k.is_empty() {
+        return false;
+    }
+    FILE_TRANSFER_GRANTS.lock().unwrap().contains_key(&k)
+}
+
+fn file_grant_set(my_id: &str, granted: bool) {
+    let k = file_grant_key(my_id);
+    if k.is_empty() {
+        return;
+    }
+    let mut lock = FILE_TRANSFER_GRANTS.lock().unwrap();
+    if granted {
+        lock.insert(k, true);
+    } else {
+        lock.remove(&k);
+    }
+}
+
+/// Remove a concessao do peer quando a conexao que a concedeu encerra.
+pub struct FileGrantGuard(Option<String>);
+
+impl FileGrantGuard {
+    pub fn new(my_id: &str) -> Self {
+        Self(Some(file_grant_key(my_id)))
+    }
+}
+
+impl Drop for FileGrantGuard {
+    fn drop(&mut self) {
+        if let Some(k) = self.0.take() {
+            FILE_TRANSFER_GRANTS.lock().unwrap().remove(&k);
+        }
+    }
+}
+// ---- fim PATCH-CUSTOM:file-grant --------------------------------------------
+'''
 
 # ------------------------------------------------- politicas de permissao
 #
@@ -337,57 +397,6 @@ def patch_locked_permissions():
     print("  lock rust: handler aplicado em", CONN)
 
 
-def patch_file_login():
-    """O login de file-transfer respeita a decisao tomada na janela de aceite."""
-    src = _read(CONN)
-    if PATCH_MARKER in src:
-        print("  file login: ja aplicado, pulando")
-        return
-    pat = re.compile(r"([ \t]*)if !(Self::permission\(\s*keys::OPTION_ENABLE_FILE_TRANSFER,\s*"
-                     r"&self\.control_permissions,\s*\))")
-    m = pat.search(src)
-    if not m:
-        sys.exit("::error::checagem de file-transfer no login nao encontrada em %s" % CONN)
-    ind = m.group(1)
-    src = (src[:m.start()]
-           + ind + "// " + PATCH_MARKER + "\n"
-           + ind + "if !(self.file || %s)" % m.group(2)
-           + src[m.end():])
-    _write(CONN, src)
-    print("  file login aplicado em", CONN)
-
-
-def patch_file_login_debug():
-    """TEMPORARIO: loga o estado real na checagem de file-transfer.
-
-    ATENCAO: o match consome o `)` final de `if !(...)`, mas o ` {` que abre o
-    bloco NAO faz parte do match. Por isso o bloco substituto termina em
-    `if !file_allowed` SEM chave -- a chave original vem logo depois.
-    """
-    src = _read(CONN)
-    if "file-transfer login:" in src:
-        print("  debug file: ja aplicado, pulando")
-        return
-    pat = re.compile(r"([ \t]*)if !\(self\.file \|\| Self::permission\(\s*"
-                     r"keys::OPTION_ENABLE_FILE_TRANSFER,\s*"
-                     r"&self\.control_permissions,\s*\)\)")
-    m = pat.search(src)
-    if not m:
-        sys.exit("::error::checagem patchada de file-transfer nao encontrada em %s\n"
-                 "Rode patch_file_login() antes." % CONN)
-    ind = m.group(1)
-    block = (ind + "let file_allowed = self.file\n"
-             + ind + "    || Self::permission(\n"
-             + ind + "        keys::OPTION_ENABLE_FILE_TRANSFER,\n"
-             + ind + "        &self.control_permissions);\n"    
-             + ind + "log::info!(\"file-transfer login: self.file={} allowed={}\",\n"
-             + ind + "           self.file, file_allowed);\n"
-             + ind + "if !file_allowed")  
-    src = src[:m.start()] + block + src[m.end():]
-    _write(CONN, src)
-    print("  debug file aplicado em", CONN)
-
-
 def patch_dart_lock():
     """Desabilita o clique dos botoes travados pelo perfil."""
     if not os.path.isfile(SERVER_PAGE):
@@ -536,7 +545,78 @@ def patch_android():
     except ImportError:
         print("AVISO: Pillow indisponivel, icone android nao gerado")
 
+def patch_file_grant():
+    """Propaga a permissao file concedida na janela de aceite para as demais
+    conexoes do mesmo peer (a janela de transferencia abre uma nova conexao)."""
+    src = _read(CONN)
+    if FILE_GRANT_ANCHOR in src:
+        print("  file grant: ja aplicado, pulando")
+        return
 
+    # --- helper + tabela antes de ConnInner ---
+    m = re.search(r"^pub struct ConnInner \{", src, re.M)
+    if not m:
+        _fail_context(CONN, "pub struct ConnInner", "ConnInner")
+    src = src[:m.start()] + FILE_GRANT_RUST + "\n" + src[m.start():]
+    print("  file grant: helper aplicado em", CONN)
+
+    # --- campo na struct ---
+    m = re.search(r"^([ \t]*)file: bool,\n([ \t]*)restart: bool,\n", src, re.M)
+    if not m:
+        _fail_context(CONN, "file: bool,", "campo file da struct Connection")
+    ind = m.group(1)
+    src = (src[:m.end()]
+           + ind + "// " + PATCH_MARKER_FILE_GRANT + "\n"
+           + ind + "file_grant: Option<FileGrantGuard>,\n"
+           + src[m.end():])
+
+    # --- inicializacao ---
+    m = re.search(r"^([ \t]*)file: Self::permission\(keys::OPTION_ENABLE_FILE_TRANSFER, "
+                  r"&control_permissions\),\n", src, re.M)
+    if not m:
+        _fail_context(CONN, "file: Self::permission", "inicializacao de file em Connection::new")
+    ind = m.group(1)
+    src = (src[:m.end()] + ind + "file_grant: None,\n" + src[m.end():])
+
+    # --- concessao no toggle da janela de aceite ---
+    m = re.search(r"^([ \t]*)\} else if &name == \"file\" \{\n"
+                  r"[ \t]*conn\.file = enabled;\n", src, re.M)
+    if not m:
+        _fail_context(CONN, 'else if &name == "file"', "branch file do SwitchPermission")
+    ind = m.group(1) + "    "
+    src = (src[:m.end()]
+           + ind + "// " + PATCH_MARKER_FILE_GRANT + "\n"
+           + ind + "file_grant_set(&conn.lr.my_id, enabled);\n"
+           + ind + "if enabled {\n"
+           + ind + "    conn.file_grant = Some(FileGrantGuard::new(&conn.lr.my_id));\n"
+           + ind + "} else {\n"
+           + ind + "    conn.file_grant = None;\n"
+           + ind + "}\n"
+           + src[m.end():])
+
+    # --- checagem no login da conexao de file transfer ---
+    pat = re.compile(r"^([ \t]*)if !\(Self::permission\(\s*"
+                     r"keys::OPTION_ENABLE_FILE_TRANSFER,\s*"
+                     r"&self\.control_permissions,\s*\)\)\s*\{", re.M)
+    m = pat.search(src)
+    if not m:
+        _fail_context(CONN, "OPTION_ENABLE_FILE_TRANSFER",
+                      "checagem de file-transfer no login")
+    ind = m.group(1)
+    block = (ind + "// " + PATCH_MARKER_FILE_GRANT + "\n"
+             + ind + "let cfg_file = Self::permission(\n"
+             + ind + "    keys::OPTION_ENABLE_FILE_TRANSFER,\n"
+             + ind + "    &self.control_permissions);\n"
+             + ind + "let granted = file_grant_is(&self.lr.my_id);\n"
+             + ind + "log::info!(\n"
+             + ind + "    \"file-transfer login: grant={} self.file={} config={} -> {}\",\n"
+             + ind + "    granted, self.file, cfg_file, granted || self.file || cfg_file);\n"
+             + ind + "if !(granted || self.file || cfg_file) {")
+    src = src[:m.start()] + block + src[m.end():]
+
+    _write(CONN, src)
+    print("  file grant aplicado em", CONN)
+    
 # -------------------------------------------------------------------- main
 
 print("=== customizar_cliente: perfil %s ===" % profile)
@@ -545,9 +625,8 @@ patch_app_name()
 patch_password(PWD)
 patch_check_update(DART)
 patch_resizable()
-patch_locked_permissions()
-patch_file_login()
-patch_file_login_debug()   # temporario; remover depois do teste
+patch_locked_permissions() 
+patch_file_grant() 
 patch_icons()
 patch_display_name()
 patch_desktop_files()
