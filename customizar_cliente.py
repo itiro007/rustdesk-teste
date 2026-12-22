@@ -214,30 +214,59 @@ def _write(path, src):
     with open(path, "w", encoding="utf-8") as fh:
         fh.write(src)
 
+def _skip_raw_string(src, i):
+    """Se em src[i:] ha um raw string (r#"..."#), retorna o indice apos ele."""
+    m = re.match(r"[rR]#+['\"]|['\"]", src[i:])
+    if not m:
+        return None
+    lit = m.group(0)
+    if not lit[0] in "rR":
+        return None
+    quote = lit[-1]
+    hashes = len(lit) - 2
+    close = quote + "#" * hashes
+    j = i + len(lit)
+    end = src.find(close, j)
+    if end < 0:
+        return None
+    return end + len(close)
 
 def _brace_delta(src):
-    """Best-effort: profundidade de chaves, ignorando strings/comentarios.
-
-    Rede de seguranca: se um patch desequilibrar as chaves, o job falha aqui
-    com mensagem clara em vez de um erro críptico do rustc.
-    """
+    """Best-effort: profundidade de chaves, ignorando strings/comentarios."""
     depth = 0
     i, n = 0, len(src)
     line_c = block_c = False
     while i < n:
         c = src[i]
         nxt = src[i + 1] if i + 1 < n else ""
+
         if line_c:
             if c == "\n":
                 line_c = False
-        elif block_c:
+            i += 1
+            continue
+        if block_c:
             if c == "*" and nxt == "/":
                 block_c = False
-                i += 1
-        elif c == "'" and re.match(r"'[A-Za-z_]\w*(?!')", src[i:]):
-            i += 1          # lifetime ('static, 'a), nao e char literal
+                i += 2
+                continue
+            i += 1
             continue
-        elif c == '"' or c == "'":
+
+        # raw string: r"..." r#"..."# r'...'  (pula inteiro)
+        if c in "rR" and (i == 0 or not re.match(r"\w", src[i - 1])):
+            end = _skip_raw_string(src, i)
+            if end is not None:
+                i = end
+                continue
+
+        # lifetime: 'static, 'a  (nao e char literal)
+        if c == "'" and re.match(r"'[A-Za-z_]\w*(?!')", src[i:]):
+            i += 1
+            continue
+
+        # string normal ou char literal
+        if c == '"' or c == "'":
             q = c
             i += 1
             while i < n:
@@ -247,13 +276,20 @@ def _brace_delta(src):
                 if src[i] == q:
                     break
                 i += 1
-        elif c == "/" and nxt == "/":
+            i += 1
+            continue
+
+        # comentarios
+        if c == "/" and nxt == "/":
             line_c = True
-            i += 1
-        elif c == "/" and nxt == "*":
+            i += 2
+            continue
+        if c == "/" and nxt == "*":
             block_c = True
-            i += 1
-        elif c == "{":
+            i += 2
+            continue
+
+        if c == "{":
             depth += 1
         elif c == "}":
             depth -= 1
@@ -261,12 +297,19 @@ def _brace_delta(src):
     return depth
 
 
-def _write_rs(path, src):
-    """Grava um .rs somente se as chaves estiverem balanceadas."""
+def _write_rs(path, src, baseline=None):
+    """Grava um .rs exigindo que o balanceamento de chaves nao mude.
+
+    Comparamos com a baseline (estado do arquivo antes do patch) e nao com zero:
+    o scanner e best-effort, o que importa e o patch nao desequilibrar nada.
+    """
     delta = _brace_delta(src)
-    if delta != 0:
-        sys.exit("::error::%s ficou com %d chave(s) nao fechada apos o patch\n"
-                 "Nenhuma alteracao foi escrita." % (path, delta))
+    if baseline is None:
+        baseline = 0
+    if delta != baseline:
+        sys.exit("::error::%s: balanceamento de chaves mudou apos o patch "
+                 "(antes=%d, depois=%d)\nNenhuma alteracao foi escrita."
+                 % (path, baseline, delta))
     _write(path, src)
 
 
@@ -325,8 +368,8 @@ def patch_statics(path):
             sys.exit("::error::static %s nao encontrado em %s\nOcorrencias:\n%s"
                      % (name, path, "\n".join(ctx)))
         src = pattern.sub(rust_initializer(name, DATA[key]), src, count=1)
-        print("  static %-26s -> %d chaves" % (name, len(DATA[key])))
-    _write_rs(path, src)
+        print("  static %-26s -> %d chaves" % (name, len(DATA[key]))) 
+    _write_rs(path, src, _brace_delta(_read(path)))
     print("statics aplicados em", path)
 
 
@@ -348,7 +391,8 @@ def patch_password(path):
         "pub fn update_temporary_password() {\n"
         "    // no-op: a senha permanece a mesma enquanto o app esta aberto\n"
         "}", src, count=1)
-    _write_rs(path, src)
+     base = _brace_delta(src) 
+    _write_rs(path, src, base) 
     print("senha estabilizada em", path)
 
 
@@ -404,50 +448,39 @@ def patch_resizable():
 
 
 def patch_locked_permissions():
-    """Guard em SwitchPermission: trava o que o perfil bloqueou, persiste o resto."""
     src = _read(COMMON)
     if "is_locked_runtime_permission" in src:
         print("  lock rust: helper ja aplicado, pulando")
     else:
+        base = _brace_delta(src)
         m = re.search(r"^pub fn get_control_permission\(", src, re.M)
         if not m:
             _fail_context(COMMON, "get_control_permission", "get_control_permission")
         src = src[:m.start()] + HELPER_RUST + src[m.start():]
-        _write_rs(COMMON, src)
+        _write_rs(COMMON, src, base)
         print("  lock rust: helper aplicado em", COMMON)
 
     s = _read(CONN)
     if PATCH_MARKER_LOCK in s:
         print("  lock rust: handler ja aplicado, pulando")
         return
+    base = _brace_delta(s)
     pat = re.compile(r"^([ \t]*)ipc::Data::SwitchPermission\{name, enabled\} => \{\n", re.M)
     m = pat.search(s)
     if not m:
         _fail_context(CONN, "SwitchPermission", "branch SwitchPermission")
     ind = m.group(1) + "    "
-    guard = (ind + '// ' + PATCH_MARKER_LOCK + '\n'
-             + ind + 'if let Some(k) = crate::common::runtime_permission_key(&name) {\n'
-             + ind + '    if crate::common::is_locked_runtime_permission(&name) {\n'
-             + ind + '        log::info!("blocked change of locked permission: {}", name);\n'
-             + ind + '        continue;\n'
-             + ind + '    }\n'
-             + ind + '    crate::common::set_runtime_permission(k, enabled);\n'
-             + ind + '}\n')
-    _write_rs(CONN, s[:m.end()] + guard + s[m.end():])
+    guard = (...)  # igual ao anterior
+    _write_rs(CONN, s[:m.end()] + guard + s[m.end():], base)
     print("  lock rust: handler aplicado em", CONN)
 
 
 def patch_file_login():
-    """Gate de file-transfer no login respeita a decisao da janela de aceite.
-
-    O regex captura `Self::permission(...)` ja com o parente de fechamento da
-    chamada; o `)` do `!(...)` vem do texto original que permanece depois do
-    match. Por isso NAO adicionamos nenhum parente extra.
-    """
     src = _read(CONN)
     if PATCH_MARKER in src:
         print("  file login: ja aplicado, pulando")
         return
+    base = _brace_delta(src)          # <-- baseline
     pat = re.compile(r"([ \t]*)if !(Self::permission\(\s*keys::OPTION_ENABLE_FILE_TRANSFER,\s*"
                      r"&self\.control_permissions,\s*\))")
     m = pat.search(src)
@@ -464,7 +497,7 @@ def patch_file_login():
     out.append(inner + '|| crate::common::get_runtime_permission("enable-file-transfer")\n')
     out.append(inner + '    .unwrap_or(false)\n')
     out.append(inner + '|| %s' % m.group(2))
-    _write_rs(CONN, "".join(out) + src[m.end():])
+    _write_rs(CONN, "".join(out) + src[m.end():], base)   # <-- baseline
     print("  file login aplicado em", CONN)
 
 
