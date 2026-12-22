@@ -44,11 +44,22 @@ MAIN = "flutter/lib/main.dart"
 TAB_PAGE = "flutter/lib/desktop/pages/desktop_tab_page.dart"
 SERVER_PAGE = "flutter/lib/desktop/pages/server_page.dart"
 
-# Marcadores de ancora. Sobrevivem a patches temporarios de debug e permitem
-# que o workflow verifique, por busca literal, que cada patch entrou. 
+# Marcadores de ancora. O workflow procura por eles (busca literal) para
+# confirmar que cada patch entrou.
 PATCH_MARKER_LOCK = "PATCH-CUSTOM:locked-permission"
 PATCH_MARKER_FILE_GRANT = "PATCH-CUSTOM:file-grant"
 FILE_GRANT_ANCHOR = "static ref FILE_TRANSFER_GRANTS"
+
+# ------------------------------------------------------------------ blocos Rust
+#
+# FILE_GRANT_RUST: tabela de concessoes de file-transfer por peer + guarda RAII
+# que a remove quando a conexao que a concedeu encerra.
+#
+# Por que existe: a janela de transferencia de arquivos abre uma SEGUNDA conexao
+# para o mesmo peer. O toggle da janela de aceite seta `conn.file` apenas no
+# objeto Connection da sessao principal; a nova conexao re-executa
+# Self::permission() (que le so o Config) e rejeita. Esta tabela leva a
+# decisao do toggle ate a nova conexao.
 
 FILE_GRANT_RUST = '''// ---- PATCH-CUSTOM:file-grant -------------------------------------------------
 // A janela de transferencia de arquivos abre uma SEGUNDA conexao para o mesmo
@@ -107,12 +118,7 @@ impl Drop for FileGrantGuard {
 // ---- fim PATCH-CUSTOM:file-grant --------------------------------------------
 '''
 
-
-# ------------------------------------------------- politicas de permissao
-#
-# Só importa o que tem botao na janela de aceite (server_page.dart, GridView).
-# Os 8 botoes: keyboard, clipboard, audio, file, restart, recording,
-# block_input, privacy_mode.
+# ------------------------------------------------------------------ politicas
 
 # Nascem LIGADOS e o botao fica travado.
 LOCKED = {
@@ -187,9 +193,9 @@ local = {
 
 builtin = {
     "hide-server-settings": "Y",
-    # ---- CASO QUEIRA TRAVAR AS OPÇÕES DE PERMISSÕES CLICADAS PELO CLIENTE DURANTE A CONEXÃO ----
+    # ---- CASO QUEIRA TRAVAR AS OPCOES DE PERMISSOES CLIcadas PELO CLIENTE ----
     # "enable-perm-change-in-accept-window": "N",
-    # --------------------------------------------------------------------------------------------
+    # --------------------------------------------------------------------------
 }
 
 if profile == "client-incoming":
@@ -281,6 +287,24 @@ def _fail_context(path, needle, what):
              % (what, path, "\n".join(ctx)))
 
 
+def _dump_around(path, needle, quantas=20):
+    """Imprime o trecho real do arquivo ao redor de `needle`, com numeros."""
+    lines = _read(path).splitlines()
+    print("::error::trecho real ao redor de %r em %s" % (needle, path))
+    for i, ln in enumerate(lines):
+        if needle in ln:
+            for j in range(i, min(i + quantas, len(lines))):
+                print("%5d| %s" % (j + 1, lines[j]))
+            return
+
+
+def _must_contain(src, needles, o_que):
+    """Falha se qualquer needle nao estiver em src (patch incompleto)."""
+    for needle in needles:
+        if needle not in src:
+            sys.exit("::error::%s incompleto, faltando: %s" % (o_que, needle))
+
+
 # ------------------------------------------------------------------ patches
 
 def patch_statics(path):
@@ -358,9 +382,9 @@ def patch_resizable():
 #   8 nomes e faz `conn.<campo> = enabled`. NAO passa pelo Config. Por isso o
 #   LOCKED precisa de recusa explicita no handler.
 #
-#   Excecao: file-transfer. A decisao e RE-LIDA no login via Self::permission(),
-#   descartando o conn.file definido pelo botao. Por isso do `self.file ||`.
-
+#   file-transfer tem uma particularidade extra: a decisao e RE-LIDA no login da
+#   conexao de file transfer (que e uma segunda conexao do mesmo peer), via
+#   Self::permission(). Por isso patch_file_grant().
 
 def patch_locked_permissions():
     """Recusa no Rust qualquer mudanca em permissao travada pelo perfil."""
@@ -373,7 +397,19 @@ def patch_locked_permissions():
         if not m:
             _fail_context(COMMON, "get_control_permission", "get_control_permission")
         src = src[:m.start()] + HELPER_RUST + src[m.start():]
+
+        # O helper usa `config::OVERWRITE_SETTINGS`. Se common.rs nao trouxer
+        # `config` no escopo, qualifica o caminho para nao quebrar o build.
+        if not re.search(r"^\s*use\s+(hbb_common::)?\{?[^;]*\bconfig\b[^;]*;\s*$",
+                         src, re.M):
+            src = src.replace("config::OVERWRITE_SETTINGS",
+                              "hbb_common::config::OVERWRITE_SETTINGS")
+            print("  lock rust: caminho config:: qualificado")
+
         _write(COMMON, src)
+        _must_contain(src, ["is_locked_runtime_permission",
+                            "OVERWRITE_SETTINGS.read().unwrap().contains_key(k)"],
+                      "lock rust (common.rs)")
         print("  lock rust: helper aplicado em", COMMON)
 
     # --- guard no handler SwitchPermission ---
@@ -381,10 +417,12 @@ def patch_locked_permissions():
     if PATCH_MARKER_LOCK in s:
         print("  lock rust: handler ja aplicado, pulando")
         return
-    pat = re.compile(r"^([ \t]*)ipc::Data::SwitchPermission\{name, enabled\} => \{\n", re.M)
+    pat = re.compile(r"^([ \t]*)ipc::Data::SwitchPermission\{name, enabled\} => \{\n",
+                     re.M)
     m = pat.search(s)
     if not m:
-        _fail_context(CONN, "SwitchPermission", "branch SwitchPermission")
+        _dump_around(CONN, "ipc::Data::SwitchPermission", 8)
+        sys.exit("::error::branch SwitchPermission nao encontrado em %s" % CONN)
     ind = m.group(1) + "    "
     guard = (ind + '// ' + PATCH_MARKER_LOCK + '\n'
              + ind + 'if crate::common::is_locked_runtime_permission(&name) {\n'
@@ -393,7 +431,143 @@ def patch_locked_permissions():
              + ind + '}\n')
     s = s[:m.end()] + guard + s[m.end():]
     _write(CONN, s)
+    _must_contain(s, [PATCH_MARKER_LOCK], "lock rust (handler)")
     print("  lock rust: handler aplicado em", CONN)
+
+
+def patch_file_grant():
+    """Propaga a permissao 'file' concedida na janela de aceite para as demais
+    conexoes do mesmo peer (a janela de transferencia abre uma nova conexao).
+
+    Altera src/server/connection.rs em 5 pontos:
+      1. helper + tabela global (antes do #[derive] de ConnInner)
+      2. campo 'file_grant' na struct Connection
+      3. inicializacao 'file_grant: None' em Connection::new
+      4. gravar a concessao no toggle da janela de aceite
+      5. consultar a concessao na checagem de login do file transfer
+    """
+    src = _read(CONN)
+
+    # Idempotencia: se ja aplicado, nao faz nada.
+    if FILE_GRANT_ANCHOR in src:
+        print("  file grant: ja aplicado, pulando")
+        return
+
+    # -------------------------------------------------- 1. helper + tabela ----
+    # ConnInner e' precedido por #[derive(...)]. O bloco novo tem que entrar
+    # ANTES dessa sequencia de atributos, para que o derive continue colado no
+    # struct (inserir entre o meio colocar o atributo no lazy_static e o build
+    # quebra com E0774/E0277).
+    m = re.search(r"^pub struct ConnInner \{", src, re.M)
+    if m is None:
+        _fail_context(CONN, "pub struct ConnInner", "ConnInner")
+
+    lines = src[:m.start()].rstrip("\n").split("\n")
+    j = len(lines) - 1
+    while j >= 0 and lines[j].lstrip().startswith("#"):
+        j -= 1
+    insert_at = j + 1
+
+    src = ("\n".join(lines[:insert_at])
+           + "\n"
+           + FILE_GRANT_RUST
+           + "\n"
+           + "\n".join(lines[insert_at:])
+           + "\n"
+           + src[m.start():])
+    print("  [1/5] helper + tabela aplicados")
+
+    # ------------------------------------------- 2. campo na struct ----------
+    # struct Connection { ... file: bool, restart: bool, ... }
+    m = re.search(r"^([ \t]*)file: bool,\n[ \t]*restart: bool,\n", src, re.M)
+    if m is None:
+        _fail_context(CONN, "file: bool,", "campo file da struct Connection")
+    ind = m.group(1)
+    src = (src[:m.end()]
+           + ind + "// " + PATCH_MARKER_FILE_GRANT + "\n"
+           + ind + "file_grant: Option<FileGrantGuard>,\n"
+           + src[m.end():])
+    print("  [2/5] campo file_grant na struct")
+
+    # ---------------------------------------- 3. inicializacao em new() ------
+    m = re.search(r"^([ \t]*)file: Self::permission\("
+                  r"keys::OPTION_ENABLE_FILE_TRANSFER, &control_permissions\),\n",
+                  src, re.M)
+    if m is None:
+        _fail_context(CONN, "file: Self::permission",
+                      "inicializacao de file em Connection::new")
+    src = src[:m.end()] + m.group(1) + "file_grant: None,\n" + src[m.end():]
+    print("  [3/5] file_grant: None em Connection::new")
+
+    # ------------------------- 4. gravar a concessao no toggle da janela ----
+    # } else if &name == "file" {
+    #     conn.file = enabled;
+    m = re.search(r"^([ \t]*)\} else if &name == \"file\" \{\n"
+                  r"[ \t]*conn\.file = enabled;\n", src, re.M)
+    if m is None:
+        _dump_around(CONN, 'else if &name == "file"', 10)
+        sys.exit("::error::branch file do SwitchPermission nao encontrada em %s" % CONN)
+    ind = m.group(1) + "    "
+    src = (src[:m.end()]
+           + ind + "// " + PATCH_MARKER_FILE_GRANT + "\n"
+           + ind + "file_grant_set(&conn.lr.my_id, enabled);\n"
+           + ind + "if enabled {\n"
+           + ind + "    conn.file_grant = Some(FileGrantGuard::new(&conn.lr.my_id));\n"
+           + ind + "} else {\n"
+           + ind + "    conn.file_grant = None;\n"
+           + ind + "}\n"
+           + src[m.end():])
+    print("  [4/5] concessao gravada no toggle da janela de aceite")
+
+    # --------------------------- 5. consultar a concessao no login -----------
+    # Aceita `if !Self::permission(` e `if !(Self::permission(`.
+    pat = re.compile(r"^([ \t]*)if !\(?Self::permission\(\s*"
+                     r"keys::OPTION_ENABLE_FILE_TRANSFER,\s*"
+                     r"&self\.control_permissions,\s*\)\)?\s*\{", re.M)
+    m = pat.search(src)
+    if m is None:
+        # Fallback: procura a partir do ramo FileTransfer do match de login.
+        arm = re.search(r"Some\(login_request::Union::FileTransfer\(ft\)\) => \{", src)
+        if arm is None:
+            _dump_around(CONN, "Union::FileTransfer(ft)", 20)
+            sys.exit("::error::ramo FileTransfer nao encontrado em %s" % CONN)
+        m = pat.search(src, arm.end())
+    if m is None:
+        _dump_around(CONN, "Union::FileTransfer(ft)", 20)
+        sys.exit("::error::checagem de file-transfer no login nao encontrada em %s" % CONN)
+
+    ind = m.group(1)
+    block = (ind + "// " + PATCH_MARKER_FILE_GRANT + "\n"
+             + ind + "let cfg_file = Self::permission(\n"
+             + ind + "    keys::OPTION_ENABLE_FILE_TRANSFER,\n"
+             + ind + "    &self.control_permissions);\n"
+             + ind + "let granted = file_grant_is(&self.lr.my_id);\n"
+             + ind + "log::info!(\n"
+             + ind + "    \"file-transfer login: grant={} self.file={} config={} -> {}\",\n"
+             + ind + "    granted, self.file, cfg_file, granted || self.file || cfg_file);\n"
+             + ind + "if !(granted || self.file || cfg_file) {")
+    src = src[:m.start()] + block + src[m.end():]
+    print("  [5/5] concessao consultada no login")
+
+    # ------------------------------------------------------------- gravar ----
+    _write(CONN, src)
+
+    # ------------------------------------------- verificacoes de integridade --
+    _must_contain(src, [
+        FILE_GRANT_ANCHOR,
+        "pub struct FileGrantGuard(Option<String>);",
+        "file_grant: Option<FileGrantGuard>,",
+        "file_grant: None,",
+        "file_grant_set(&conn.lr.my_id, enabled);",
+        "if !(granted || self.file || cfg_file) {",
+    ], "file grant")
+
+    # O derive de ConnInner precisa continuar colado no struct.
+    if not re.search(r"#\[derive\([^\)]*Default[^\)]*\)\]\s*\n(pub )?struct ConnInner \{",
+                     src):
+        sys.exit("::error::derive de ConnInner foi separado do struct")
+
+    print("  file grant: OK (5 pontos aplicados em %s)" % CONN)
 
 
 def patch_dart_lock():
@@ -442,7 +616,9 @@ def patch_dart_lock():
     for i, name in todo:
         lines[i] = lines[i].replace("canModify: canModifyPermission",
                                     'canModify: canModifyNamed("%s")' % name)
-    _write(SERVER_PAGE, "".join(lines))
+    src = "".join(lines)
+    _write(SERVER_PAGE, src)
+    _must_contain(src, ["canModifyNamed(\"file\")"], "trava visual")
     print("  trava visual -> %d botoes em %s" % (len(todo), SERVER_PAGE))
 
 
@@ -544,163 +720,7 @@ def patch_android():
     except ImportError:
         print("AVISO: Pillow indisponivel, icone android nao gerado")
 
-def patch_file_grant():
-    """Propaga a permissao 'file' concedida na janela de aceite para as demais
-    conexoes do mesmo peer (a janela de transferencia abre uma nova conexao).
 
-    Altera src/server/connection.rs em 5 pontos:
-      1. helper + tabela global (antes de ConnInner, depois do #[derive])
-      2. campo 'file_grant' na struct Connection
-      3. inicializacao 'file_grant: None' em Connection::new
-      4. gravar a concessao no toggle da janela de aceite
-      5. consultar a concessao na checagem de login do file transfer
-    """
-    src = _read(CONN)
-
-    # Idempotencia: se ja aplicado, nao faz nada.
-    if FILE_GRANT_ANCHOR in src:
-        print("  file grant: ja aplicado, pulando")
-        return
-
-    # -------------------------------------------------- 1. helper + tabela ----
-    # ConnInner e' precedido por #[derive(Clone, Default)]. O bloco novo tem que
-    # entrar ANTES desses atributos, para que o derive continue colado no struct.
-    m = re.search(r"^pub struct ConnInner \{", src, re.M)
-    if m is None:
-        _fail_context(CONN, "pub struct ConnInner", "ConnInner")
-
-    lines = src[:m.start()].rstrip("\n").split("\n")
-    # localiza o inicio da sequencia de atributos que antecede o struct
-    j = len(lines) - 1
-    while j >= 0 and lines[j].lstrip().startswith("#"):
-        j -= 1
-    insert_at = j + 1
-
-    src = ("\n".join(lines[:insert_at])
-           + "\n"
-           + FILE_GRANT_RUST
-           + "\n"
-           + "\n".join(lines[insert_at:])
-           + "\n"
-           + src[m.start():])
-    print("  [1/5] helper + tabela aplicados")
-
-    # ------------------------------------------- 2. campo na struct ----------
-    # struct Connection { ... file: bool, restart: bool, ... }
-    m = re.search(r"^([ \t]*)file: bool,\n[ \t]*restart: bool,\n", src, re.M)
-    if m is None:
-        _fail_context(CONN, "file: bool,", "campo file da struct Connection")
-    ind = m.group(1)
-    src = (src[:m.end()]
-           + ind + "// " + PATCH_MARKER_FILE_GRANT + "\n"
-           + ind + "file_grant: Option<FileGrantGuard>,\n"
-           + src[m.end():])
-    print("  [2/5] campo file_grant na struct")
-
-    # ---------------------------------------- 3. inicializacao em new() ------
-    m = re.search(r"^([ \t]*)file: Self::permission\("
-                  r"keys::OPTION_ENABLE_FILE_TRANSFER, &control_permissions\),\n",
-                  src, re.M)
-    if m is None:
-        _fail_context(CONN, "file: Self::permission",
-                      "inicializacao de file em Connection::new")
-    src = src[:m.end()] + m.group(1) + "file_grant: None,\n" + src[m.end():]
-    print("  [3/5] file_grant: None em Connection::new")
-
-    # ------------------------- 4. gravar a concessao no toggle da janela ----
-    # } else if &name == "file" {
-    #     conn.file = enabled;
-    m = re.search(r"^([ \t]*)\} else if &name == \"file\" \{\n"
-                  r"[ \t]*conn\.file = enabled;\n", src, re.M)
-    if m is None:
-        _fail_context(CONN, 'else if &name == "file"',
-                      "branch file do SwitchPermission")
-    ind = m.group(1) + "    "
-    src = (src[:m.end()]
-           + ind + "// " + PATCH_MARKER_FILE_GRANT + "\n"
-           + ind + "file_grant_set(&conn.lr.my_id, enabled);\n"
-           + ind + "if enabled {\n"
-           + ind + "    conn.file_grant = Some(FileGrantGuard::new(&conn.lr.my_id));\n"
-           + ind + "} else {\n"
-           + ind + "    conn.file_grant = None;\n"
-           + ind + "}\n"
-           + src[m.end():])
-    print("  [4/5] concessao gravada no toggle da janela de aceite")
-
-    # --------------------------- 5. consultar a concessao no login -----------
-    # Aceita `if !Self::permission(` e `if !(Self::permission(`.
-    pat = re.compile(r"^([ \t]*)if !\(?Self::permission\(\s*"
-                     r"keys::OPTION_ENABLE_FILE_TRANSFER,\s*"
-                     r"&self\.control_permissions,\s*\)\)?\s*\{", re.M)
-    m = pat.search(src)
-    if m is None:
-        # Fallback: procura a partir do ramo FileTransfer do match de login.
-        arm = re.search(r"Some\(login_request::Union::FileTransfer\(ft\)\) => \{", src)
-        if arm is None:
-            _fail_context(CONN, "Union::FileTransfer(ft)", "ramo FileTransfer")
-        m = pat.search(src, arm.end())
-    if m is None:
-        _dump_around(src, "Union::FileTransfer(ft)", 20)
-        sys.exit("::error::checagem de file-transfer no login nao encontrada")
-
-    ind = m.group(1)
-    block = (ind + "// " + PATCH_MARKER_FILE_GRANT + "\n"
-             + ind + "let cfg_file = Self::permission(\n"
-             + ind + "    keys::OPTION_ENABLE_FILE_TRANSFER,\n"
-             + ind + "    &self.control_permissions);\n"
-             + ind + "let granted = file_grant_is(&self.lr.my_id);\n"
-             + ind + "log::info!(\n"
-             + ind + "    \"file-transfer login: grant={} self.file={} config={} -> {}\",\n"
-             + ind + "    granted, self.file, cfg_file, granted || self.file || cfg_file);\n"
-             + ind + "if !(granted || self.file || cfg_file) {")
-    src = src[:m.start()] + block + src[m.end():]
-    print("  [5/5] concessao consultada no login")
-
-    # ------------------------------------------------------------- gravar ----
-    _write(CONN, src)
-
-    # ------------------------------------------- verificacoes de integridade --
-    obrigatorios = [
-        FILE_GRANT_ANCHOR,
-        "pub struct FileGrantGuard(Option<String>);",
-        "file_grant: Option<FileGrantGuard>,",
-        "file_grant: None,",
-        "file_grant_set(&conn.lr.my_id, enabled);",
-        "if !(granted || self.file || cfg_file) {",
-    ]
-    for needle in obrigatorios:
-        if needle not in src:
-            sys.exit("::error::patch incompleto, faltando: %s" % needle)
-
-    # O derive de ConnInner precisa continuar colado no struct.
-    if not re.search(r"#\[derive\([^\)]*Default[^\)]*\)\]\s*\n"
-                     r"(pub )?struct ConnInner \{", src):
-        sys.exit("::error::derive de ConnInner foi separado do struct")
-
-    print("  file grant: OK (5 pontos aplicados)")
-
-
-    # --- verificacao propria (evita patch silenciosamente incompleto) ---
-    for needle in (FILE_GRANT_ANCHOR,
-                   "file_grant: Option<FileGrantGuard>,",
-                   "file_grant: None,",
-                   "file_grant_set(&conn.lr.my_id, enabled);",
-                   "if !(granted || self.file || cfg_file) {"):
-        if needle not in src:
-            sys.exit("::error::patch incompleto, faltando: %s" % needle)
-    print("  file grant aplicado em", CONN)
-
-def _dump_around(src, needle, quantas=20):
-    """Imprime o trecho real do arquivo ao redor de `needle`, com numeros."""
-    lines = src.splitlines()
-    print("::error::trecho real ao redor de %r em %s" % (needle, CONN))
-    for i, ln in enumerate(lines):
-        if needle in ln:
-            for j in range(i, min(i + quantas, len(lines))):
-                print("%5d| %s" % (j + 1, lines[j]))
-            return
-
-    
 # -------------------------------------------------------------------- main
 
 print("=== customizar_cliente: perfil %s ===" % profile)
@@ -709,7 +729,7 @@ patch_app_name()
 patch_password(PWD)
 patch_check_update(DART)
 patch_resizable()
-patch_locked_permissions() 
+patch_locked_permissions()
 patch_file_grant()
 patch_icons()
 patch_display_name()
