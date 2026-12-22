@@ -310,6 +310,11 @@ def _brace_report(src):
     return depth, open_stack[-3:], stray[-3:]
 
 
+def _brace_delta(src):
+    """Compatibilidade: profundidade de chaves (best-effort, uso diagnostico)."""
+    return _brace_report(src)[0]
+
+
 def _write_rs(path, src, baseline):
     """Grava um .rs e, se o balanceamento mudou, AVISA (nao aborta)."""
     delta, abertos, vagabundos = _brace_report(src)
@@ -323,6 +328,7 @@ def _write_rs(path, src, baseline):
             print("AVISO: '}' sem '{' nas linhas: %s"
                   % ", ".join(str(x) for x in vagabundos))
     _write(path, src)
+
 
 def rust_initializer(name, data):
     body = "".join(
